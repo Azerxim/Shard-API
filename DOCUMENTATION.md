@@ -69,7 +69,7 @@ d'installer les dépendances et de lancer l'API.
 | `npm run dev` | `API_ENV=development`, rechargement automatique, IP/port de `api.development` |
 | `npm run verbose` | Comme `dev`, avec `--log-level debug` |
 | `npm run start` | Production : IP/port de `api.production`, `config.json` seul |
-| `npm run pm2:start` / `pm2:stop` / `pm2:restart` / `pm2:logs` / `pm2:delete` | Processus pm2 `shard-api` |
+| `npm run pm2:start` / `pm2:stop` / `pm2:restart` / `pm2:logs` / `pm2:delete` | Processus pm2 `shard-api` (`ecosystem.config.cjs`) : pm2 lance `scripts/start.sh`, et sa colonne « version » affiche celle de `package.json`, relue à chaque redémarrage |
 
 ## Configuration
 
