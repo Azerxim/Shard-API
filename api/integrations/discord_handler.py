@@ -312,12 +312,18 @@ async def get_channel_messages(channel_id: str, limit: int = 100, before: str | 
             if not guild:
                 raise ValueError(f"Serveur Discord avec l'ID {guild_id} non trouvé")
             
-            channel = guild.get_channel(int(channel_id))
+            # Salon, ou fil d'un forum (salons lus par la bibliothèque) ; un fil archivé n'est pas en cache : on le demande
+            channel = guild.get_channel_or_thread(int(channel_id))
+            if not channel:
+                try:
+                    channel = await guild.fetch_channel(int(channel_id))
+                except (discord.NotFound, discord.Forbidden):
+                    channel = None
             if not channel:
                 print(f"Avertissement: Salon Discord {channel_id} non trouvé")
                 bot_ready.set()
                 return
-            
+
             # Récupérer les messages
             async for message in channel.history(limit=limit, before=discord.Object(id=int(before)) if before else None):
                 messages.append(_message_data(message))
@@ -408,7 +414,13 @@ async def get_channel_message(channel_id: str, message_id: str) -> dict | None:
     async def on_ready():
         try:
             guild = bot.get_guild(guild_id)
-            channel = guild.get_channel(int(channel_id)) if guild else None
+            # Salon, ou fil d'un forum (un fil archivé n'est pas en cache : on le demande)
+            channel = guild.get_channel_or_thread(int(channel_id)) if guild else None
+            if guild and not channel:
+                try:
+                    channel = await guild.fetch_channel(int(channel_id))
+                except (discord.NotFound, discord.Forbidden):
+                    channel = None
             if channel:
                 try:
                     result["message"] = _message_data(await channel.fetch_message(int(message_id)))
@@ -708,6 +720,50 @@ async def get_channel_info(channel_id: str) -> dict | None:
             "category_id": str(channel.category_id) if getattr(channel, "category_id", None) else None,
             "type": "text" if isinstance(channel, discord.TextChannel) else str(channel.type),
         }
+    return await _guild_action(action)
+
+def _fil_data(thread) -> dict:
+    # Fil d'un forum sérialisé pour l'API (salons lus par la bibliothèque)
+    return {
+        "id": str(thread.id),
+        "name": thread.name,
+        "created_at": thread.created_at.isoformat() if thread.created_at else None,
+        # Dernier message : son identifiant Discord donne sa date (fils triés du plus récent au plus ancien)
+        "last_message_id": str(thread.last_message_id) if thread.last_message_id else None,
+        # Discord ne compte pas le message d'ouverture d'un fil : on l'ajoute
+        "message_count": (thread.message_count or 0) + 1,
+        "archived": thread.archived,
+        "locked": thread.locked,
+        "tags": [tag.name for tag in getattr(thread, "applied_tags", [])],
+    }
+
+async def get_forum_threads(channel_id: str) -> list | None:
+    """
+    Fils d'un forum du serveur, ouverts et archivés, du plus récemment actif au plus ancien.
+
+    Returns:
+        list: [{ id, name, created_at, last_message_id, message_count, archived, locked, tags }] ; None si le salon
+        n'est pas un forum du serveur ; "sans_acces" si le bot ne peut pas voir le forum ou lire son historique
+    Raises:
+        ValueError: Configuration incomplète ou bot injoignable
+    """
+    async def action(guild):
+        forum = guild.get_channel(int(channel_id))
+        if forum is None:
+            try:
+                forum = await guild.fetch_channel(int(channel_id))
+            except discord.NotFound:
+                return None
+        if not isinstance(forum, discord.ForumChannel):
+            return None
+        # Sans ces droits, Discord refuse la liste des fils archivés (403 Missing Access)
+        permissions = forum.permissions_for(guild.me)
+        if not (permissions.view_channel and permissions.read_message_history):
+            return "sans_acces"
+        fils = {thread.id: thread for thread in forum.threads}
+        async for thread in forum.archived_threads(limit=None):
+            fils.setdefault(thread.id, thread)
+        return sorted((_fil_data(thread) for thread in fils.values()), key=lambda fil: int(fil["last_message_id"] or fil["id"]), reverse=True)
     return await _guild_action(action)
 
 async def move_channel(channel_id: str, category_id: int) -> bool:

@@ -561,10 +561,15 @@ class PersonnageLiens(SQLModel, table=True):
     created_at: dt.datetime = Field(default_factory=dt.datetime.now)
 
 class PersonnageMessages(SQLModel, table=True):
-    # Message Discord d'un journal attribué à un personnage (un personnage par message), par l'auteur Discord du message
+    # Message Discord d'un journal, ou d'un salon du serveur lu par la bibliothèque, attribué à un personnage (un
+    # personnage par message), par l'auteur Discord du message
     id: int | None = Field(default=None, primary_key=True)
     personnage_id: int | None = Field(default=None, foreign_key="personnages.id")
     journal_id: int | None = Field(default=None, foreign_key="journaux.id")
+    # Message d'un salon (services/salons_lecture.SALONS) : sa clé, le salon ou le fil du forum où il est, le nom du fil
+    salon: str | None = Field(default=None)
+    channel_id: str | None = Field(default=None, index=True)
+    channel_title: str | None = Field(default=None)
     message_id: str = Field(index=True)
     author_uid: str
     excerpt: str | None = Field(default=None)

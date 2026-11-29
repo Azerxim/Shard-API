@@ -105,6 +105,7 @@ Aucun de ces deux fichiers n'est versionné : ils contiennent des secrets.
 | `platforms.discord.channels.actions` | Salon des révélations d'actions secrètes (facultatif) |
 | `platforms.discord.channels.marches` / `.fermes` | Salons des foires et des déclarations de fermes (facultatifs) |
 | `platforms.discord.channels.lignees` | Salon des fondations de maisons nobles et des mariages (facultatif) |
+| `platforms.discord.channels.taverne` / `.rumeurs` / `.diplomatie` | Salons lus par la bibliothèque, en lecture seule (facultatifs) ; `diplomatie` est un forum. Le bot doit pouvoir les voir et lire leur historique |
 | `platforms.discord.channels.evenements` | Salon des annonces du calendrier (facultatif) ; les événements programmés du serveur demandent au bot la permission « Gérer les événements » |
 | `platforms.discord.categories.journaux` | Catégorie où `crud.create_journal` crée les salons de journaux (hors catégorie si absente) |
 | `platforms.discord.categories.journaux_<categorie>` | Facultatif : catégorie Discord des journaux de cette catégorie (`monde`, `gazette`, `chronique`, `correspondance`, `carnet`, `proclamation`, `divers`), sinon `journaux` |
@@ -128,6 +129,8 @@ chez le fournisseur (Discord Developer Portal, Azure).
 | `SHARD_MONDE_KEY` | Remplace `platforms.monde.key` |
 | `SHARD_PLAYERDB_URL` | Autre service que playerdb.co pour les pseudos |
 | `SHARD_FAKE_JOURNAL_MESSAGES` | Lit les messages des journaux dans ce fichier JSON au lieu de Discord |
+| `SHARD_SALONS_LECTURE` | Identifiants des salons lus par la bibliothèque, en JSON `{ "taverne": "<id>", … }`, à la place de `platforms.discord.channels` |
+| `SHARD_FAKE_FORUM_THREADS` | Lit les fils des forums dans ce fichier JSON `{ "<id du forum>": [fils] }` au lieu de Discord ; leurs messages sont lus dans `SHARD_FAKE_JOURNAL_MESSAGES` |
 | `SHARD_FAKE_DISCORD_CHANNELS` | Salons Discord des journaux lus et modifiés dans ce fichier JSON `{ "<id>": { name, category_id, type } }` au lieu de Discord (création, liaison, déplacement, suppression) |
 | `SHARD_FAKE_DISCORD_ANNOUNCEMENTS` | Écrit les annonces dans ce fichier (une ligne JSON par annonce) au lieu de Discord |
 | `SHARD_FAKE_DISCORD_EVENTS` | Écrit les opérations sur les événements programmés Discord (`create`, `edit`, `delete`) dans ce fichier |
@@ -379,7 +382,7 @@ Toutes les tables ont une clé `id` entière. Les dates de création sont rempli
 | `personnages` | `user_id`, `name` (80 car.), `status` (`vivant`, `mort`, `disparu`), `espece_id`, `classe_id`, `grade`, portrait (`image_url` ou `image_fichier`, prioritaire), skin (`skin_source` : `aucun`, `minecraft`, `lien`, `fichier` ; `skin_url`, `skin_fichier`, `minecraft_uuid`), dates de naissance et de décès, résidence (`civilisation_id`, `ville_id`, `quartier_id`), `maison_id` |
 | `maisons` | Maison noble : `title`, `devise`, `description`, blason (`couleur`, `icon`), `civilisation_id`, `chef_id` (personnage, sans clé étrangère : `personnages.maison_id` référence déjà la table), `date_fondation` (RP), `created_by` |
 | `personnageliens` | Lien de parenté : `type` (`parent` : source parent de cible ; `conjoint` ; `heritier` : cible hérite de source), `source_id`, `cible_id`, `rang` (héritier), `date_rp`, `status` (`en_attente`, `accepte`), `en_attente_de` (personnage dont le joueur doit accepter), `demande_par` |
-| `personnagemessages` | Message Discord d'un journal attribué à un personnage : `message_id`, `author_uid`, `excerpt` (280 car.), `message_timestamp` |
+| `personnagemessages` | Message Discord d'un journal (`journal_id`) ou d'un salon lu par la bibliothèque (`salon` : clé, `channel_id` : salon ou fil du forum, `channel_title` : nom du fil) attribué à un personnage : `message_id`, `author_uid`, `excerpt` (280 car.), `message_timestamp` |
 
 ### Carte
 
@@ -443,6 +446,10 @@ Les réponses n'ont pas toutes le même format : selon les routes, le statut est
 | GET | `/journaux/read/{JournalID}` | — | Détail |
 | GET | `/journaux/user/{UserID}/list` | — | Journaux d'un utilisateur |
 | GET | `/journaux/contents/{JournalID}` | — | Messages du salon Discord par pages, du plus récent au plus ancien (`skip`, `limit` : 100 par défaut, 500 au plus) : `messages`, `plus_anciens`, `complet`, `lu_le` (secondes depuis la lecture sur Discord), `en_cache`. Gardés 5 minutes en mémoire (`services/messages_journaux.py`) ; `rafraichir=true` relit le salon (au plus toutes les 10 s, `SHARD_JOURNAL_RAFRAICHIR_SECONDES`) |
+| GET | `/salons/list` | — | Salons du serveur lus par la bibliothèque (`services/salons_lecture.py`) : `[{ cle, label, description, forum, disponible }]` ; `cle` : `taverne`, `rumeurs`, `diplomatie` (forum) |
+| GET | `/salons/{cle}/contents` | — | Messages d'un salon textuel, comme `/journaux/contents` (`skip`, `limit`, `rafraichir`) ; 404 si le salon n'est pas relié |
+| GET | `/salons/{cle}/fils` | — | Forum : ses fils ouverts et archivés `{ id, name, created_at, last_message_id, message_count, archived, locked, tags }`, du plus récemment actif au plus ancien ; gardés 5 minutes, `rafraichir=true` relit le forum |
+| GET | `/salons/{cle}/fils/{filID}/contents` | — | Messages d'un fil du forum, comme `/journaux/contents` ; 404 si le fil n'est pas dans ce forum |
 | POST | `/livres/create` | U (F/A de la civilisation si `civilisation_id`) | Crée un livre ; `civilisation_id` crée aussitôt le lien (ignoré à la mise à jour) ; `categorie` (`divers` par défaut, `officiel` réservée aux A) |
 | GET | `/livres/categories` | — | Catégories des livres `{ clé: libellé }` (`services/categories_livres.py`), `officiel` en tête |
 | PUT | `/livres/update/{livreID}` | règle livre | Met à jour |
@@ -665,7 +672,8 @@ pas), et classe les articles en stock d'abord, puis du moins cher au plus cher �
 | PUT | `/referentiel/{Kind}/{ID}` | A ou modérateur RP | Modifie |
 | DELETE | `/referentiel/{Kind}/{ID}` | A ou modérateur RP | Supprime |
 | GET | `/journal/{JournalID}` | — | Attributions des messages d'un journal |
-| POST | `/messages` | Auteur Discord du message | Attribue un message à l'un de ses personnages |
+| GET | `/salon/{Cle}` | — | Attributions des messages d'un salon du serveur ; `fil_id` pour un fil du forum (obligatoire pour `diplomatie`) |
+| POST | `/messages` | Auteur Discord du message | Attribue un message à l'un de ses personnages : `journal_id`, ou `salon` (et `fil_id` pour un fil du forum), `message_id`, `personnage_id` ; la fiche du personnage (`messages[].salon` : `{ cle, label, fil_id, fil_title, href }`) le liste |
 | DELETE | `/messages/{LienID}` | Auteur du message, joueur du personnage ou A | Retire l'attribution |
 
 ### Cartographie — `/api/cartographie`

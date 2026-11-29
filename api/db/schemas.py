@@ -517,7 +517,10 @@ class ReferentielItem(EmptyStringAsNone):
     description: str | None = None
 
 class PersonnageMessageLink(BaseModel):
-    journal_id: int
+    # Message d'un journal (journal_id), ou d'un salon du serveur (salon : clé ; fil_id : fil du forum, pour un forum)
+    journal_id: int | None = None
+    salon: str | None = None
+    fil_id: str | None = None
     message_id: str
     personnage_id: int
 

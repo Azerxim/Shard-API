@@ -107,6 +107,11 @@ def read_links_of_journal(JournalID: int, db: Session = Depends(get_db)):
     # [{ id, message_id, author_uid, user_id, personnage: { id, name, image_url, minecraft_uuid, status } }]
     return _json(crud_personnages.links_of_journal(db, JournalID))
 
+@router.get("/salon/{Cle}")
+def read_links_of_salon(Cle: str, fil_id: str | None = None, db: Session = Depends(get_db)):
+    # Salon du serveur lu par la bibliothèque (fil_id : fil du forum) ; même format que /journal/{JournalID}
+    return _json(crud_personnages.links_of_salon(db, Cle, fil_id))
+
 @router.post("/messages")
 def link_message(current_user: CurrentUser, body: schemas.PersonnageMessageLink, db: Session = Depends(get_db)):
     # Réservé à l'auteur Discord du message (compte Discord lié), pour l'un de ses personnages

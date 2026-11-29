@@ -29,7 +29,7 @@ from .crud import (
     get_ville_by_id,
 )
 from .crud_conflits import is_moderateur
-from . import crud_nettoyage, fichiers
+from . import crud_nettoyage, fichiers, messages_journaux, salons_lecture
 
 STATUTS = ("vivant", "mort", "disparu")
 SKIN_SOURCES = ("aucun", "minecraft", "lien", "fichier")
@@ -210,6 +210,20 @@ def residents_count(db: Session, residence: str):
             counts[ID] = counts.get(ID, 0) + 1
     return counts
 
+def _salon_infos(link: models.PersonnageMessages):
+    # Salon du serveur d'un message signé : { cle, label, fil_id, fil_title, href } ; None pour un message de journal
+    if not link.salon:
+        return None
+    infos = salons_lecture.SALONS.get(link.salon, {})
+    forum = bool(infos.get("forum"))
+    return {
+        "cle": link.salon,
+        "label": infos.get("label", link.salon),
+        "fil_id": link.channel_id if forum else None,
+        "fil_title": link.channel_title if forum else None,
+        "href": f"/bibliotheque/salon/{link.salon}/fil/{link.channel_id}" if forum else f"/bibliotheque/salon/{link.salon}",
+    }
+
 def link_infos(db: Session, link: models.PersonnageMessages):
     journal = get_journal(db, link.journal_id) if link.journal_id else None
     return {
@@ -220,6 +234,7 @@ def link_infos(db: Session, link: models.PersonnageMessages):
         "message_timestamp": link.message_timestamp,
         "linked_at": link.linked_at,
         "journal": {"id": journal.id, "title": journal.title} if journal else None,
+        "salon": _salon_infos(link),
     }
 
 def read_personnage(db: Session, ID: int):
@@ -401,16 +416,43 @@ def _discord_uid(db: Session, user: schemas.Users):
     link = db.exec(statement).first()
     return link.uid if link else None
 
-def _journal_message(journal: models.Journaux, messageID: str):
-    # Seul le message visé est relu sur Discord
+def _channel_message(channelID: str, messageID: str, lieu: str):
+    # Seul le message visé est relu sur Discord ; lieu : « ce journal », « ce salon », « ce fil »
     try:
-        message = get_channel_message(journal.uid, messageID)
+        message = get_channel_message(channelID, messageID)
     except Exception as error:
-        print(f"Lecture du message {messageID} du journal {journal.id} impossible : {error}")
+        print(f"Lecture du message {messageID} du salon {channelID} impossible : {error}")
         raise HTTPException(status_code=502, detail="Impossible de lire ce message sur Discord : réessayez dans un instant")
     if not message:
-        raise HTTPException(status_code=404, detail="Ce message n'existe pas (ou plus) dans ce journal")
+        raise HTTPException(status_code=404, detail=f"Ce message n'existe pas (ou plus) dans {lieu}")
     return message
+
+def _cible(db: Session, body: schemas.PersonnageMessageLink) -> dict:
+    # Où est le message à signer : { journal_id, salon, channel_id (salon Discord à lire), channel_title, lieu }
+    if body.salon:
+        try:
+            salon, channel_id = salons_lecture.salon(body.salon)
+        except salons_lecture.SalonInconnu:
+            raise HTTPException(status_code=404, detail="Ce salon n'est pas relié au site")
+        if not salon["forum"]:
+            return {"journal_id": None, "salon": salon["cle"], "channel_id": channel_id, "channel_title": None, "lieu": "ce salon"}
+        if not body.fil_id:
+            raise HTTPException(status_code=400, detail="Indiquez le fil du forum où se trouve ce message")
+        try:
+            fil = salons_lecture.fil(salon["cle"], body.fil_id)
+        except salons_lecture.FilInconnu:
+            raise HTTPException(status_code=404, detail="Ce fil n'existe pas dans ce forum")
+        except messages_journaux.LectureImpossible:
+            raise HTTPException(status_code=502, detail="Impossible de lire ce forum sur Discord : réessayez dans un instant")
+        return {"journal_id": None, "salon": salon["cle"], "channel_id": str(fil["id"]), "channel_title": fil.get("name"), "lieu": "ce fil"}
+    if body.journal_id is None:
+        raise HTTPException(status_code=400, detail="Indiquez le journal ou le salon où se trouve ce message")
+    journal = get_journal(db, body.journal_id)
+    if not journal:
+        raise HTTPException(status_code=404, detail="Ce journal n'existe pas")
+    if not journal.uid:
+        raise HTTPException(status_code=400, detail="Ce journal n'est relié à aucun salon Discord")
+    return {"journal_id": journal.id, "salon": None, "channel_id": journal.uid, "channel_title": None, "lieu": "ce journal"}
 
 def _parse_timestamp(value):
     try:
@@ -425,8 +467,9 @@ def _excerpt(message: dict):
         text = f"📎 {message['attachments'][0].get('filename') or 'Pièce jointe'}"
     return text if len(text) <= EXCERPT_MAX else f"{text[:EXCERPT_MAX - 1].rstrip()}…"
 
-def _message_link(db: Session, journalID: int, messageID: str):
-    statement = select(models.PersonnageMessages).where(models.PersonnageMessages.journal_id == journalID, models.PersonnageMessages.message_id == str(messageID))
+def _message_link(db: Session, cible: dict, messageID: str):
+    lieu = models.PersonnageMessages.journal_id == cible["journal_id"] if cible["journal_id"] is not None else models.PersonnageMessages.channel_id == cible["channel_id"]
+    statement = select(models.PersonnageMessages).where(lieu, models.PersonnageMessages.message_id == str(messageID))
     return db.exec(statement).first()
 
 def link_message(db: Session, user: schemas.Users, body: schemas.PersonnageMessageLink):
@@ -434,20 +477,21 @@ def link_message(db: Session, user: schemas.Users, body: schemas.PersonnageMessa
     # Un administrateur du site choisit parmi tous les personnages
     if not can_manage(user, personnage):
         raise HTTPException(status_code=403, detail="Vous ne pouvez associer vos messages qu'à vos propres personnages")
-    journal = get_journal(db, body.journal_id)
-    if not journal:
-        raise HTTPException(status_code=404, detail="Ce journal n'existe pas")
-    if not journal.uid:
-        raise HTTPException(status_code=400, detail="Ce journal n'est relié à aucun salon Discord")
+    cible = _cible(db, body)
     uid = _discord_uid(db, user)
     if not uid:
         raise HTTPException(status_code=400, detail="Liez votre compte Discord depuis votre profil pour associer vos messages à vos personnages")
 
-    message = _journal_message(journal, body.message_id)
+    message = _channel_message(cible["channel_id"], body.message_id, cible["lieu"])
     if str((message.get("author") or {}).get("id")) != uid:
         raise HTTPException(status_code=403, detail="Seul l'auteur Discord de ce message peut l'associer à un personnage")
 
-    link = _message_link(db, journal.id, body.message_id) or models.PersonnageMessages(journal_id=journal.id, message_id=str(body.message_id), author_uid=uid)
+    link = _message_link(db, cible, body.message_id) or models.PersonnageMessages(message_id=str(body.message_id), author_uid=uid)
+    link.journal_id = cible["journal_id"]
+    link.salon = cible["salon"]
+    # Un message de journal garde son salon dans le journal (uid) : channel_id ne sert qu'aux salons du serveur
+    link.channel_id = cible["channel_id"] if cible["salon"] else None
+    link.channel_title = cible["channel_title"]
     link.personnage_id = personnage.id
     link.author_uid = uid
     link.excerpt = _excerpt(message)
@@ -473,7 +517,21 @@ def unlink_message(db: Session, user: schemas.Users, linkID: int):
 
 def links_of_journal(db: Session, journalID: int):
     # Associations d'un journal, pour afficher les personnages dans le fil des messages
-    statement = select(models.PersonnageMessages).where(models.PersonnageMessages.journal_id == journalID)
+    return _links_result(db, select(models.PersonnageMessages).where(models.PersonnageMessages.journal_id == journalID))
+
+def links_of_salon(db: Session, cle: str, filID: str | None = None):
+    # Associations d'un salon du serveur, ou d'un fil de son forum, même format que links_of_journal
+    try:
+        salon, channel_id = salons_lecture.salon(cle)
+    except salons_lecture.SalonInconnu:
+        raise HTTPException(status_code=404, detail="Ce salon n'est pas relié au site")
+    if salon["forum"] and not filID:
+        raise HTTPException(status_code=400, detail="Indiquez le fil du forum")
+    channel = str(filID) if salon["forum"] else channel_id
+    statement = select(models.PersonnageMessages).where(models.PersonnageMessages.salon == cle, models.PersonnageMessages.channel_id == channel)
+    return _links_result(db, statement)
+
+def _links_result(db: Session, statement):
     result = []
     for link in db.exec(statement).all():
         personnage = get_personnage(db, link.personnage_id) if link.personnage_id else None

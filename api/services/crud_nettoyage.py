@@ -32,7 +32,7 @@ import datetime as dt
 from sqlmodel import Session, select
 
 from ..db import models
-from . import fichiers
+from . import fichiers, salons_lecture
 from .temporalite import date_rp_du_jour
 
 
@@ -367,7 +367,9 @@ def nettoyer_references_orphelines(db: Session):
             counts["personnages"] += 1
 
     for link in _all(db, models.PersonnageMessages):
-        if not exists(models.Personnages, link.personnage_id) or not exists(models.Journaux, link.journal_id):
+        # Message d'un journal supprimé, ou d'un salon que la bibliothèque ne lit plus
+        lieu_disparu = link.salon not in salons_lecture.SALONS if link.salon else not exists(models.Journaux, link.journal_id)
+        if not exists(models.Personnages, link.personnage_id) or lieu_disparu:
             db.delete(link)
             counts["messages"] += 1
 

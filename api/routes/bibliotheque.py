@@ -6,7 +6,7 @@ from fastapi.responses import JSONResponse, HTMLResponse, RedirectResponse, File
 from sqlmodel import Session
 
 from ..db import schemas
-from ..services import crud, crud_livres, salons_journaux, categories_livres
+from ..services import crud, crud_livres, salons_journaux, categories_livres, salons_lecture, messages_journaux
 from ..db.database import get_db
 
 # Créer un routeur pour les routes utilisateur
@@ -103,6 +103,44 @@ def create_lien_journal(current_user: Annotated[schemas.Users, Depends(crud.secu
 def delete_lien_journal(current_user: Annotated[schemas.Users, Depends(crud.secu_get_current_active_user)], lienID: int, db: Session = Depends(get_db)):
     crud_livres.delier(db, current_user, lienID, "journal")
     return JSONResponse(content=jsonable_encoder({'code': 200, 'text': "Le lien est retiré"}))
+
+#endregion
+# -----------------------------------------------
+#region Salons du serveur
+# Taverne, rumeurs et forum de la diplomatie, lus en lecture seule (services/salons_lecture.py)
+
+def _lecture_salon(lire):
+    # Réponse { code, content } comme pour les journaux ; Discord injoignable : content = { error, message }
+    try:
+        return JSONResponse(content=jsonable_encoder({'code': 200, 'content': lire()}))
+    except salons_lecture.SalonInconnu:
+        raise HTTPException(status_code=404, detail="Ce salon n'est pas relié au site")
+    except salons_lecture.FilInconnu:
+        raise HTTPException(status_code=404, detail="Ce fil n'existe pas dans ce forum")
+    except salons_lecture.AccesRefuse:
+        return JSONResponse(content=jsonable_encoder({'code': 403, 'content': {'error': 403, 'message': "Le bot du site n'a pas accès à ce salon sur Discord : un administrateur doit lui donner les permissions « Voir le salon » et « Voir les anciens messages »"}}))
+    except messages_journaux.LectureImpossible:
+        return JSONResponse(content=jsonable_encoder({'code': 502, 'content': {'error': 502, 'message': "Discord n'a pas pu être lu : réessayez dans un instant"}}))
+
+@router.get("/salons/list", tags=["Salons"])
+def read_salons():
+    # [{ cle, label, description, forum, disponible }] ; disponible : relié à un salon (platforms.discord.channels.<cle>)
+    return JSONResponse(content=jsonable_encoder(salons_lecture.liste()))
+
+@router.get("/salons/{cle}/contents", tags=["Salons"])
+def read_salon_contents(cle: str, skip: int = 0, limit: int = 100, rafraichir: bool = False):
+    # Salon textuel, par pages du plus récent au plus ancien, au plus 500 par page (comme les journaux)
+    return _lecture_salon(lambda: salons_lecture.messages(cle, skip=max(0, skip), limit=min(max(1, limit), 500), rafraichir=rafraichir))
+
+@router.get("/salons/{cle}/fils", tags=["Salons"])
+def read_salon_fils(cle: str, rafraichir: bool = False):
+    # Forum : ses fils, ouverts et archivés, du plus récemment actif au plus ancien
+    return _lecture_salon(lambda: salons_lecture.fils(cle, rafraichir=rafraichir))
+
+@router.get("/salons/{cle}/fils/{filID}/contents", tags=["Salons"])
+def read_salon_fil_contents(cle: str, filID: str, skip: int = 0, limit: int = 100, rafraichir: bool = False):
+    # Messages d'un fil du forum ; un fil qui n'est pas dans ce forum donne 404
+    return _lecture_salon(lambda: salons_lecture.messages_fil(cle, filID, skip=max(0, skip), limit=min(max(1, limit), 500), rafraichir=rafraichir))
 
 #endregion
 # -----------------------------------------------
