@@ -4,7 +4,7 @@ Population officielle des villes et des civilisations.
 - Population mesurée : écrite dans `villes.population` par chaque relevé de la sauvegarde (crud_monde) ; elle n'est
   plus saisie à la main (seul un administrateur du site peut encore la corriger directement).
 - Ajustements : un écart motivé (+40 réfugiés, −30 morts de la peste), demandé par les dirigeants de la civilisation
-  et accepté ou refusé par un modérateur RP, qui ne peut pas valider sa propre demande. Un écart accepté reste valable
+  et accepté ou refusé par un modérateur RP, y compris pour sa propre demande. Un écart accepté reste valable
   d'un relevé à l'autre, jusqu'à ce qu'un modérateur le retire.
 - Population officielle d'une ville = mesure + écarts acceptés (jamais négative) ; celle d'une civilisation est la
   somme de ses villes. Le Codex en tire l'armée autorisée : un soldat pour cinq habitants (« Guerres & batailles »).
@@ -143,8 +143,6 @@ def decider_ajustement(db: Session, user: schemas.Users, ID: int, body: schemas.
     ajustement = _require_ajustement(db, ID)
     if ajustement.status != "en_attente":
         raise HTTPException(status_code=400, detail="Cet ajustement a déjà été traité")
-    if ajustement.demande_par == user.id:
-        raise HTTPException(status_code=403, detail="Un modérateur ne valide pas sa propre demande")
     ajustement.status = "accepte" if body.accepte else "refuse"
     ajustement.moderateur_id = user.id
     ajustement.decision_at = dt.datetime.now()

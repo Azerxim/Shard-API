@@ -2,8 +2,8 @@
 Déclaration des fermes (Codex, « Fermes & ressources ») : sur le site plutôt que par ticket Discord.
 
 - Un joueur déclare sa ferme : position, ce qu'elle produit, justification RP, bâtiment qui l'habille, photo.
-- Un modérateur RP la valide, ou demande une mise en conformité (note obligatoire). Il ne décide jamais sur sa propre
-  ferme. Une ferme modifiée par son déclarant repasse en attente ; un modérateur peut aussi rouvrir une ferme validée
+- Un modérateur RP la valide, ou demande une mise en conformité (note obligatoire), y compris sur sa
+  propre ferme. Une ferme modifiée par son déclarant repasse en attente ; un modérateur peut aussi rouvrir une ferme validée
   en demandant une mise en conformité.
 - Visibilité : le déclarant et les modérateurs RP (et administrateurs) seulement — une ferme est une position de jeu.
 - Photo : PNG, JPEG ou WebP de 5 Mo au plus, rangée dans ./uploads/fermes (voir services/fichiers.py) et servie par
@@ -179,8 +179,6 @@ def supprimer(db: Session, user: schemas.Users, ID: int):
 def decider(db: Session, user: schemas.Users, ID: int, body: schemas.FermeDecision):
     _require_moderateur(user)
     ferme = _require_ferme(db, user, ID)
-    if ferme.user_id == user.id:
-        raise HTTPException(status_code=403, detail="Un modérateur ne valide pas sa propre ferme")
     if body.status not in ("validee", "a_corriger"):
         raise HTTPException(status_code=400, detail="Décision : validee ou a_corriger")
     note = _texte(body.note)

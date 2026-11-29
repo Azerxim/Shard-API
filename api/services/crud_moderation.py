@@ -2,7 +2,7 @@
 Tableau de bord des modérateurs RP : tout ce qui attend une décision, ce qui reste à suivre, et l'historique.
 
 - À traiter : déclarations de guerre en attente, ajustements de population, fermes déclarées, pièges révélés à juger.
-  Une demande ou un piège dont le modérateur est l'auteur y figure (propre = True) : un autre doit trancher.
+  Une demande ou un piège dont le modérateur est l'auteur y est signalé (propre = True) : il peut le trancher lui-même.
 - Suivi : guerres en cours (à clore une fois l'issue jouée), fermes à mettre en conformité (le joueur a la main),
   actions encore scellées (lecture tracée possible).
 - Historique : décisions des modérateurs et lectures tracées, des plus récentes aux plus anciennes, reconstituées à

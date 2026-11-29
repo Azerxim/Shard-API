@@ -15,8 +15,8 @@ Actions secrètes : une action RP consignée avant d'être jouée, révélée pl
   modérateur ne tranche pas un piège dont il est l'auteur. Tant qu'elle est scellée, rien ne dit qu'une action est un piège.
 - Pacte secret : une civilisation, une alliance ou un commerce propose un pacte à une autre partie de ces trois sortes.
   Son texte et son empreinte sont figés dès la proposition ; la partie invitée le signe tel quel ou le refuse, celle qui
-  propose peut le retirer tant qu'il n'est pas signé. Il faut l'accord d'un second joueur : celui qui propose ne signe
-  pas. Non signé, il n'existe que pour les deux parties ; signé, il entre au registre comme une action scellée (rien ne
+  propose peut le retirer tant qu'il n'est pas signé. Celui qui propose peut aussi le signer s'il dirige la partie
+  invitée (il contrôle les deux parties). Non signé, il n'existe que pour les deux parties ; signé, il entre au registre comme une action scellée (rien ne
   dit alors que c'est un pacte, ni entre qui). Chaque partie peut le révéler seule : trahir un pacte reste possible.
 """
 import datetime as dt
@@ -276,8 +276,6 @@ def decider_piege(db: Session, user: schemas.Users, ID: int, body: schemas.Piege
         raise HTTPException(status_code=400, detail="Un piège se juge après sa révélation")
     if db_action.piege_verdict is not None:
         raise HTTPException(status_code=400, detail="Ce piège a déjà été jugé")
-    if est_auteur(db, user, db_action):
-        raise HTTPException(status_code=403, detail="Un modérateur ne juge pas un piège dont il est l'auteur")
     note = (body.note or "").strip() or None
     if not body.mortel and not note:
         raise HTTPException(status_code=400, detail="Expliquez pourquoi le piège ne tue pas")
@@ -327,7 +325,7 @@ def actions_for_user(db: Session, user: schemas.Users):
             infos = action_complete(db, db_action)
             if est_pacte(db_action) and db_action.pacte_statut == "en_attente":
                 # Boutons proposés : signer ou refuser (partie invitée), retirer (partie qui propose)
-                infos["peut_signer"] = user.id != db_action.created_by and _gere(db, user, db_action.partie_type, db_action.partie_id)
+                infos["peut_signer"] = _gere(db, user, db_action.partie_type, db_action.partie_id)
                 infos["peut_retirer"] = user.id == db_action.created_by or _gere(db, user, db_action.entity_type, db_action.entity_id)
             mine.append(infos)
     return mine
@@ -481,9 +479,8 @@ def _repondre(db: Session, user: schemas.Users, db_action: models.ActionsSecrete
 
 def signer_pacte(db: Session, user: schemas.Users, ID: int):
     db_action = _require_pacte_en_attente(db, ID)
+    # Celui qui propose signe aussi s'il dirige la partie invitée
     _require_partie_invitee(db, user, db_action)
-    if user.id == db_action.created_by:
-        raise HTTPException(status_code=403, detail="Un pacte demande l'accord de deux joueurs : celui qui le propose ne le signe pas")
     if db_action.reveal_at and db_action.reveal_at <= dt.datetime.now():
         raise HTTPException(status_code=400, detail="Sa date de révélation automatique est passée : le pacte doit être proposé à nouveau")
     _repondre(db, user, db_action, "signe")
