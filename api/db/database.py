@@ -105,8 +105,8 @@ def migrate_livres_civilisation_to_liens():
 def migrate_catalogue_prix_en_petits_tetras():
     """
     Ancienne colonne MagasinArticles.prix (tetras d'avant la frappe, 1 tetra = 1 diamant) -> prix_petits, en petits
-    tetras de la monnaie frappée (1 diamant = 8 tetras, 1 tetra = 9 petits) : la valeur en diamants est conservée,
-    1 ancien tetra = 72 petits tetras. À appeler avant check_database_tables, qui ajouterait prix_petits à 0.
+    tetras de la monnaie frappée (1 diamant = 8 tetras, 1 tetra = 8 petits) : la valeur en diamants est conservée,
+    1 ancien tetra = 64 petits tetras. À appeler avant check_database_tables, qui ajouterait prix_petits à 0.
     Sans effet si déjà migré. Sauvegarde de la base avant toute modification.
     """
     from sqlalchemy import inspect, text
@@ -119,7 +119,7 @@ def migrate_catalogue_prix_en_petits_tetras():
     if "prix" not in existing_columns or "prix_petits" in existing_columns:
         return
 
-    print("Migration : prix du catalogue en petits tetras (1 ancien tetra = 1 diamant = 72 petits tetras)...")
+    print("Migration : prix du catalogue en petits tetras (1 ancien tetra = 1 diamant = 64 petits tetras)...")
     if backup_database("conversion des prix du catalogue") is None:
         print("Migration annulée : sans sauvegarde, les prix du catalogue restent en anciens tetras.")
         return
@@ -132,8 +132,8 @@ def migrate_catalogue_prix_en_petits_tetras():
     else:
         print(f"Migration : {total} prix converti(s), mais la colonne prix n'a pas pu être retirée (elle n'est plus lue).")
 
-# Un tetra d'avant la frappe valait un diamant ; un diamant se frappe en 8 tetras de 9 petits tetras
-PETITS_TETRAS_PAR_ANCIEN_TETRA = 8 * 9
+# Un tetra d'avant la frappe valait un diamant ; un diamant se frappe en 8 tetras de 8 petits tetras
+PETITS_TETRAS_PAR_ANCIEN_TETRA = 8 * 8
 
 def backup_database(reason: str):
     """Copie le fichier SQLite avant la première modification de structure du démarrage.

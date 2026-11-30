@@ -542,7 +542,7 @@ class ArticleCreate(EmptyStringAsNone):
     title: str
     categorie: str | None = None          # clé de crud_catalogue.CATEGORIES ; « divers » par défaut
     description: str | None = None
-    prix_petits: int                      # en petits tetras (1 tetra = 9 petits), pour le lot entier
+    prix_petits: int                      # en petits tetras (1 tetra = 8 petits), pour le lot entier
     quantite: int | None = 1
     en_stock: bool | None = True
 

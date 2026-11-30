@@ -257,7 +257,7 @@ class MagasinArticles(SQLModel, table=True):
     title: str
     categorie: str = Field(default="divers")
     description: str | None = Field(default=None)
-    prix_petits: int = Field(default=0)   # en petits tetras (1 tetra = 9 petits), pour le lot entier (0 : offert)
+    prix_petits: int = Field(default=0)   # en petits tetras (1 tetra = 8 petits), pour le lot entier (0 : offert)
     quantite: int = Field(default=1)      # taille du lot : « 16 pains pour 1 tetra »
     en_stock: bool = Field(default=True)
     created_at: dt.datetime = Field(default_factory=dt.datetime.now)

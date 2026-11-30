@@ -1,8 +1,8 @@
 """
 Catalogue des boutiques : articles vendus par chaque magasin, avec leur prix en tetras, la monnaie frappée en jeu
-par la Monnaie de Tetrago (datapack Minted Coins) : 1 diamant = 8 tetras à la frappe, 1 tetra = 9 petits tetras.
+par la Monnaie de Tetrago (datapack Minted Coins) : 1 diamant = 8 tetras à la frappe, 1 tetra = 8 petits tetras.
 
-- Un prix est enregistré en petits tetras (`prix_petits`, nombre entier) : « 1 tetra et 4 petits » = 13.
+- Un prix est enregistré en petits tetras (`prix_petits`, nombre entier) : « 1 tetra et 4 petits » = 12.
 - Un article est vendu par lot : « 16 pains pour 1 tetra ». Le prix unitaire (prix / quantité, en petits tetras) sert au
   classement.
 - Le catalogue d'un magasin est tenu par le Fondateur et les Admins de son commerce (ou un administrateur du site),
