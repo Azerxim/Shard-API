@@ -751,6 +751,9 @@ class GuerreEvenementCreate(EmptyStringAsNone):
     camp: str | None = None                 # attaquant, defenseur, ou vide pour les deux camps
     date_rp: datetime.date | None = None
 
+class GuerreEvenementDate(EmptyStringAsNone):
+    date_rp: datetime.date | None = None    # vide : sans date (refusé pour la déclaration, le début et la fin)
+
 class GuerreTroupeLevee(EmptyStringAsNone):
     ville_id: int
     title: str

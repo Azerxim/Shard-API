@@ -38,6 +38,8 @@ CAMP_NAMES = {"attaquant": "attaquant", "defenseur": "défenseur"}
 # Faits racontés dans la chronologie (les autres types, dont les déplacements publics de troupes, sont inscrits automatiquement) ; les premiers sont annoncés sur Discord
 EVENEMENTS_RACONTES = {"bataille": "Bataille", "siege": "Siège", "traite": "Traité", "autre": "Événement"}
 EVENEMENTS_ANNONCES = ("bataille", "siege", "traite")
+# Étapes automatiques dont la date RP est aussi celle de la guerre : les deux restent égales quand l'une change
+DATES_DES_ETAPES = {"declaration": "date_declaration", "validation": "date_debut", "fin": "date_fin"}
 
 
 #region Droits et entités
@@ -608,6 +610,8 @@ def update_guerre(db: Session, user: schemas.Users, ID: int, v_guerre: schemas.G
     for key, value in data.items():
         setattr(db_guerre, key, value)
     db.add(db_guerre)
+    if "date_declaration" in data:
+        _dater_etape(db, ID, "declaration", db_guerre.date_declaration)
     db.commit()
     db.refresh(db_guerre)
     return guerre_infos(db, db_guerre)
@@ -827,6 +831,34 @@ def ajouter_evenement(db: Session, user: schemas.Users, ID: int, body: schemas.G
             annonces.champ("Camp", camp),
             annonces.champ("Récit", (body.description or "").strip(), en_ligne=False),
         ])
+    return guerre_details(db, db_guerre)
+
+def _dater_etape(db: Session, guerreID: int, kind: str, date_rp: dt.date | None):
+    # Sans commit : l'étape automatique suit la date de la guerre
+    statement = select(models.GuerreEvenements).where(models.GuerreEvenements.guerre_id == guerreID,
+                                                      models.GuerreEvenements.type == kind, models.GuerreEvenements.is_auto == True)  # noqa: E712
+    for evenement in db.exec(statement).all():
+        evenement.date_rp = date_rp
+        db.add(evenement)
+
+def dater_evenement(db: Session, user: schemas.Users, ID: int, evenementID: int, body: schemas.GuerreEvenementDate):
+    # Modérateur RP : corrige la date RP de n'importe quel événement de la chronologie, étapes automatiques comprises ;
+    # la déclaration, le début et la fin changent aussi les dates de la guerre
+    _require_moderateur(user)
+    db_guerre = _require_guerre(db, ID)
+    evenement = db.get(models.GuerreEvenements, evenementID)
+    if not evenement or evenement.guerre_id != ID:
+        raise HTTPException(status_code=404, detail="Cet événement n'appartient pas à cette guerre")
+    champ = DATES_DES_ETAPES.get(evenement.type) if evenement.is_auto else None
+    if champ and body.date_rp is None:
+        raise HTTPException(status_code=400, detail="Cette étape garde une date : elle est aussi celle de la guerre")
+    evenement.date_rp = body.date_rp
+    db.add(evenement)
+    if champ:
+        setattr(db_guerre, champ, body.date_rp)
+        db.add(db_guerre)
+    db.commit()
+    db.refresh(db_guerre)
     return guerre_details(db, db_guerre)
 
 def supprimer_evenement(db: Session, user: schemas.Users, ID: int, evenementID: int):

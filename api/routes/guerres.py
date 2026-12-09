@@ -105,6 +105,11 @@ def ajouter_evenement(current_user: CurrentUser, GuerreID: int, body: schemas.Gu
     # Bataille, siège, traité ou autre fait, raconté par un chef de camp ou un modérateur RP
     return _json({'code': 200, 'text': "L'événement a été ajouté à la chronologie", **crud_conflits.ajouter_evenement(db, current_user, GuerreID, body)})
 
+@router.put("/{GuerreID}/evenements/{EvenementID}/date")
+def dater_evenement(current_user: CurrentUser, GuerreID: int, EvenementID: int, body: schemas.GuerreEvenementDate, db: Session = Depends(get_db)):
+    # Modérateur RP : date RP d'un événement, étapes automatiques comprises (déclaration, début et fin datent aussi la guerre)
+    return _json({'code': 200, 'text': "La date de l'événement est modifiée", **crud_conflits.dater_evenement(db, current_user, GuerreID, EvenementID, body)})
+
 @router.delete("/{GuerreID}/evenements/{EvenementID}")
 def supprimer_evenement(current_user: CurrentUser, GuerreID: int, EvenementID: int, db: Session = Depends(get_db)):
     return _json({'code': 200, 'text': "L'événement a été retiré de la chronologie", **crud_conflits.supprimer_evenement(db, current_user, GuerreID, EvenementID)})

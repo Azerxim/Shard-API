@@ -81,6 +81,11 @@ def modifier_scrutin(current_user: CurrentUser, ScrutinID: int, body: schemas.Sc
 def annuler_scrutin(current_user: CurrentUser, ScrutinID: int, db: Session = Depends(get_db)):
     return _json({'code': 200, 'text': "Le scrutin est annulé", 'scrutin': crud_elections.annuler_scrutin(db, current_user, ScrutinID)})
 
+@router.post("/{ScrutinID}/terminer")
+def terminer_scrutin(current_user: CurrentUser, ScrutinID: int, db: Session = Depends(get_db)):
+    # Quand toutes les voix disponibles sont données : le tour se termine et le dépouillement a lieu aussitôt
+    return _json({'code': 200, 'text': "Le vote est terminé", 'scrutin': crud_elections.terminer_scrutin(db, current_user, ScrutinID)})
+
 @router.post("/{ScrutinID}/candidatures")
 def candidater(current_user: CurrentUser, ScrutinID: int, body: schemas.CandidatureCreate, db: Session = Depends(get_db)):
     return _json({'code': 200, 'text': "La candidature est déposée", 'scrutin': crud_elections.candidater(db, current_user, ScrutinID, body)})
@@ -93,6 +98,11 @@ def modifier_programme(current_user: CurrentUser, ScrutinID: int, CandidatID: in
 @router.delete("/{ScrutinID}/candidatures/{CandidatID}")
 def retirer_candidature(current_user: CurrentUser, ScrutinID: int, CandidatID: int, db: Session = Depends(get_db)):
     return _json({'code': 200, 'text': "La candidature est retirée", 'scrutin': crud_elections.retirer_candidature(db, current_user, ScrutinID, CandidatID)})
+
+@router.post("/{ScrutinID}/candidatures/{CandidatID}/desister")
+def desister(current_user: CurrentUser, ScrutinID: int, CandidatID: int, db: Session = Depends(get_db)):
+    # Pendant le vote : la candidature reste, ses voix sont annulées et on ne vote plus pour elle
+    return _json({'code': 200, 'text': "Le candidat s'est désisté", 'scrutin': crud_elections.desister(db, current_user, ScrutinID, CandidatID)})
 
 @router.post("/{ScrutinID}/votes")
 def voter(current_user: CurrentUser, ScrutinID: int, body: schemas.VoteCreate, db: Session = Depends(get_db)):

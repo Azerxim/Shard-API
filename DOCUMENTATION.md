@@ -780,7 +780,7 @@ ville supprimée est simplement détachée.
 | Méthode | Chemin | Droits | Description |
 | --- | --- | --- | --- |
 | GET | `/ville/{VilleID}` | — | `{ mesuree, mesure: { releve_at, methode, rayon }, ajustements, en_attente, officielle }` |
-| GET | `/civilisation/{CivilisationID}` | — | `{ officielle, armee, habitants_par_soldat, villes }` (somme des villes, un soldat pour cinq habitants) |
+| GET | `/civilisation/{CivilisationID}` | — | `{ officielle, armee, habitants_par_soldat, villes }` (somme des villes, un soldat par habitant) |
 | GET | `/ajustements/en-attente` | Modérateur RP | Demandes à valider, avec leur ville |
 | POST | `/ajustements` | F/A de la civilisation | Demande `{ ville_id, ecart, motif }` (écart non nul, motif obligatoire) |
 | PUT | `/ajustements/{ID}/decision` | Modérateur RP, sauf le demandeur | `{ accepte, note? }` |

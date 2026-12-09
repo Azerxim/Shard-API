@@ -29,8 +29,16 @@ Scrutins
   égalité ne donne personne élu.
 - Paramètres (titre, présentation, vote, tours, égalité, poste, dates) modifiables par l'organisateur jusqu'à l'ouverture
   du vote, les candidatures déjà déposées restant. Le corps électoral ne change pas.
+- Désistement : pendant le vote (premier ou second tour), le joueur d'un candidat peut le retirer de la course. La
+  candidature reste affichée, mais on ne vote plus pour lui et ses voix à partir de ce tour sont annulées : elles ne
+  comptent pas dans les suffrages exprimés, et il ne peut être ni élu ni qualifié au second tour. Ceux qui l'avaient
+  choisi à ce tour retrouvent leur voix et revotent : pour cela la base retient, même en vote secret, le candidat de
+  chaque votant (ScrutinVotants.candidat_id), que l'API ne montre jamais.
 - À la clôture, l'élu prend le poste mis en jeu (civilisation seulement), et le résultat daté en RP entre dans les
   chroniques.
+- Fin anticipée : quand toutes les voix qui ont quelqu'un pour les donner ont voté à ce tour, l'organisateur termine le
+  tour sans attendre l'heure de clôture ; le dépouillement a lieu aussitôt. Un second tour éventuel garde la durée prévue
+  du premier.
 - Aucune tâche planifiée : chaque lecture fait avancer le scrutin (ouverture du vote, second tour, dépouillement), et
   les notifications de chaque étape ne partent qu'une fois.
 """
@@ -364,6 +372,9 @@ def _cloturer(db: Session, scrutin: models.Scrutins, resultat: str, elu: models.
     }
     _notifier(db, scrutin, destinataires, f"Résultat : {scrutin.title}", textes[resultat])
 
+def _en_lice(candidat: models.ScrutinCandidats) -> bool:
+    return candidat.desiste_tour is None
+
 def _en_tete(candidats, voix):
     meilleur = max((voix(c) for c in candidats), default=0)
     return [c for c in candidats if voix(c) == meilleur], meilleur
@@ -392,9 +403,15 @@ def _departager(db: Session, scrutin: models.Scrutins, tete, nouveau_vote_possib
     return _cloturer(db, scrutin, "egalite")
 
 def _depouiller(db: Session, scrutin: models.Scrutins):
-    candidats = _candidats(db, scrutin.id)
+    # Les candidats désistés ne comptent plus : leurs voix sont annulées
+    tous = _candidats(db, scrutin.id)
+    candidats = [c for c in tous if _en_lice(c)]
+    if not candidats:
+        return _cloturer(db, scrutin, "sans_candidat")
     if scrutin.tour == 2:
         finalistes = [c for c in candidats if c.au_second_tour]
+        if not finalistes:
+            return _cloturer(db, scrutin, "sans_candidat")
         tete, meilleur = _en_tete(finalistes, lambda c: c.voix_second_tour)
         if meilleur == 0:
             return _cloturer(db, scrutin, "sans_suffrage")
@@ -418,7 +435,7 @@ def _depouiller(db: Session, scrutin: models.Scrutins):
     finalistes = tete if len(tete) >= 2 else tete + _en_tete([c for c in candidats if c not in tete], lambda c: c.voix)[0]
     finalistes = [c for c in finalistes if c.voix > 0] or finalistes
     noms = " et ".join(c.nom for c in finalistes)
-    _lancer_second_tour(db, scrutin, candidats, finalistes, f"Pas de majorité absolue : {noms} s'affrontent au second tour.")
+    _lancer_second_tour(db, scrutin, tous, finalistes, f"Pas de majorité absolue : {noms} s'affrontent au second tour.")
 
 def avancer(db: Session, scrutin: models.Scrutins, maintenant: dt.datetime | None = None):
     # Fait passer le scrutin aux étapes dont l'heure est venue ; sans effet s'il n'y a rien à faire
@@ -474,6 +491,9 @@ def _candidat_infos(db: Session, candidat: models.ScrutinCandidats, clos: bool):
         "user_id": candidat.user_id,
         "personnage": crud_lignees.personnage_resume(personnage),
         "au_second_tour": candidat.au_second_tour,
+        "desiste": candidat.desiste_tour is not None,
+        "desiste_tour": candidat.desiste_tour,
+        "desiste_at": candidat.desiste_at,
     }
     if clos:
         infos.update({"voix": candidat.voix, "voix_second_tour": candidat.voix_second_tour})
@@ -530,24 +550,38 @@ def read_scrutin(db: Session, user: schemas.Users | None, ID: int):
     bulletins = []
     if clos and scrutin.mode == "public":
         statement = select(models.ScrutinBulletins).where(models.ScrutinBulletins.scrutin_id == scrutin.id)
-        bulletins = [{"tour": b.tour, "candidat_id": b.candidat_id, "votant_type": b.votant_type, "votant_id": b.votant_id, "votant_title": b.votant_title}
+        desistes = {c.id: c.desiste_tour for c in candidats if c.desiste_tour is not None}
+        # annule : bulletin pour un candidat désisté, donné au tour de son désistement ou après
+        bulletins = [{"tour": b.tour, "candidat_id": b.candidat_id, "votant_type": b.votant_type, "votant_id": b.votant_id, "votant_title": b.votant_title,
+                      "annule": b.candidat_id in desistes and b.tour >= desistes[b.candidat_id]}
                      for b in db.exec(statement).all()]
     return {
         **scrutin_resume(db, scrutin),
         "description": scrutin.description,
-        # programme_modifiable : le demandeur peut encore modifier ce programme (avant le début du vote)
-        "candidats": [{**_candidat_infos(db, c, clos), "programme_modifiable": phase(scrutin) == "candidatures" and peut_modifier_programme(db, user, c)}
+        # programme_modifiable : le demandeur peut encore modifier ce programme (avant le début du vote) ;
+        # desistable : il peut retirer ce candidat de la course pendant le vote
+        "candidats": [{**_candidat_infos(db, c, clos), "programme_modifiable": phase(scrutin) == "candidatures" and peut_modifier_programme(db, user, c),
+                       "desistable": _desistable(scrutin, c) and peut_modifier_programme(db, user, c)}
                       for c in candidats],
         "votants_count": len(corps),
         "votants_sans_representant": [v["title"] for v in corps if not v["personnage"]],
         "participation": {"tour1": _participation(db, scrutin, 1), "tour2": _participation(db, scrutin, 2)},
         "mes_voix": mes_voix,
         "a_voter": en_vote and any(not v["a_vote"] for v in mes_voix),
+        # tous_ont_vote : l'organisateur peut terminer le tour sans attendre l'heure de clôture
+        "tous_ont_vote": tous_ont_vote(db, scrutin, corps),
         "mes_candidats_possibles": mes_candidats_possibles,
         "peut_organiser": peut_organiser(db, user, scrutin.entity_type, scrutin.entity_id),
         "bulletins": bulletins,
         "created_by_user": crud_conflits._user_summary(db, scrutin.created_by),
     }
+
+def tous_ont_vote(db: Session, scrutin: models.Scrutins, corps=None) -> bool:
+    # Pendant le vote : chaque voix qui a un personnage pour la donner a voté à ce tour (et au moins une)
+    if phase(scrutin) not in ("vote", "second_tour"):
+        return False
+    disponibles = [v for v in (corps if corps is not None else votants(db, scrutin)) if v["personnage"]]
+    return bool(disponibles) and all(_a_vote(db, scrutin, v["type"], v["id"]) for v in disponibles)
 
 def list_scrutins(db: Session, entity_type: str | None = None, entity_id: int | None = None):
     # Ceux d'une entité, ou ceux de toutes les entités publiques ; en cours d'abord, puis les plus récents
@@ -707,6 +741,31 @@ def annuler_scrutin(db: Session, user: schemas.Users, ID: int):
     _notifier(db, scrutin, {c.user_id for c in _candidats(db, scrutin.id)} | _joueurs_votants(db, scrutin), f"Scrutin annulé : {scrutin.title}", sauf=user.id)
     return read_scrutin(db, user, scrutin.id)
 
+def terminer_scrutin(db: Session, user: schemas.Users, ID: int):
+    # Fin anticipée du tour en cours, quand toutes les voix disponibles sont données : dépouillement immédiat
+    scrutin = _require_scrutin(db, ID)
+    if not peut_organiser(db, user, scrutin.entity_type, scrutin.entity_id):
+        raise HTTPException(status_code=403, detail="Seuls ceux qui peuvent ouvrir le scrutin le terminent")
+    if phase(scrutin) not in ("vote", "second_tour"):
+        raise HTTPException(status_code=400, detail="Le vote n'est pas ouvert" if scrutin.status == "ouvert" else "Ce scrutin est déjà clos")
+    if not tous_ont_vote(db, scrutin):
+        raise HTTPException(status_code=400, detail="Tous les votants n'ont pas encore voté")
+    maintenant = dt.datetime.now()
+    tour, duree = scrutin.tour, scrutin.vote_fin - scrutin.vote_debut
+    if tour == 2:
+        scrutin.tour2_fin = maintenant
+    else:
+        scrutin.vote_fin = maintenant
+    db.add(scrutin)
+    db.commit()
+    avancer(db, scrutin, maintenant)
+    if tour == 1 and scrutin.status == "ouvert" and scrutin.tour == 2:
+        # Second tour (ou nouveau vote) : la durée prévue du premier tour, à partir de maintenant
+        scrutin.tour2_fin = maintenant + duree
+        db.add(scrutin)
+        db.commit()
+    return read_scrutin(db, user, scrutin.id)
+
 def candidater(db: Session, user: schemas.Users, ID: int, body: schemas.CandidatureCreate):
     scrutin = _require_scrutin(db, ID)
     if phase(scrutin) != "candidatures":
@@ -770,6 +829,42 @@ def retirer_candidature(db: Session, user: schemas.Users, ID: int, candidatID: i
     db.commit()
     return read_scrutin(db, user, scrutin.id)
 
+def _desistable(scrutin: models.Scrutins, candidat: models.ScrutinCandidats) -> bool:
+    # Pendant le vote, un candidat encore en lice à ce tour
+    if phase(scrutin) not in ("vote", "second_tour") or not _en_lice(candidat):
+        return False
+    return scrutin.tour == 1 or candidat.au_second_tour
+
+def desister(db: Session, user: schemas.Users, ID: int, candidatID: int):
+    # La candidature reste ; ses voix à partir de ce tour sont annulées et on ne vote plus pour elle
+    scrutin = _require_scrutin(db, ID)
+    candidat = _require_candidat(db, scrutin, candidatID)
+    if not peut_modifier_programme(db, user, candidat):
+        raise HTTPException(status_code=403, detail="Seul le joueur du candidat le désiste")
+    if phase(scrutin) not in ("vote", "second_tour"):
+        raise HTTPException(status_code=400, detail="On se désiste pendant le vote : avant, retirez la candidature" if phase(scrutin) == "candidatures" else "Ce scrutin est clos")
+    if not _en_lice(candidat):
+        raise HTTPException(status_code=400, detail=f"{candidat.nom} s'est déjà désisté")
+    if scrutin.tour == 2 and not candidat.au_second_tour:
+        raise HTTPException(status_code=400, detail=f"{candidat.nom} n'est pas au second tour")
+    candidat.desiste_tour = scrutin.tour
+    candidat.desiste_at = dt.datetime.now()
+    db.add(candidat)
+    # Ceux qui l'avaient choisi à ce tour retrouvent leur voix (son compte de voix reste, annulé)
+    statement = select(models.ScrutinVotants).where(
+        models.ScrutinVotants.scrutin_id == scrutin.id, models.ScrutinVotants.tour == scrutin.tour, models.ScrutinVotants.candidat_id == candidat.id)
+    rendus = db.exec(statement).all()
+    revotants = {v.user_id for v in rendus if v.user_id}
+    for votant in rendus:
+        db.delete(votant)
+    db.commit()
+    destinataires = _joueurs_votants(db, scrutin) | {c.user_id for c in _candidats(db, scrutin.id)} | _organisateurs(db, scrutin.entity_type, scrutin.entity_id)
+    _notifier(db, scrutin, destinataires - revotants, f"Désistement : {scrutin.title}",
+              f"{candidat.nom} se retire de la course : les voix qu'il a reçues à ce tour sont annulées.", sauf=user.id)
+    _notifier(db, scrutin, revotants, f"Votez à nouveau : {scrutin.title}",
+              f"{candidat.nom}, pour qui vous aviez voté, se retire de la course : votre voix vous est rendue.", sauf=user.id)
+    return read_scrutin(db, user, scrutin.id)
+
 def voter(db: Session, user: schemas.Users, ID: int, body: schemas.VoteCreate):
     scrutin = _require_scrutin(db, ID)
     if phase(scrutin) not in ("vote", "second_tour"):
@@ -784,9 +879,11 @@ def voter(db: Session, user: schemas.Users, ID: int, body: schemas.VoteCreate):
     candidat = db.get(models.ScrutinCandidats, body.candidat_id)
     if not candidat or candidat.scrutin_id != scrutin.id or (scrutin.tour == 2 and not candidat.au_second_tour):
         raise HTTPException(status_code=400, detail="Ce candidat ne se présente pas à ce tour")
+    if not _en_lice(candidat):
+        raise HTTPException(status_code=400, detail=f"{candidat.nom} s'est désisté : on ne vote plus pour lui")
 
     db.add(models.ScrutinVotants(scrutin_id=scrutin.id, tour=scrutin.tour, votant_type=votant["type"], votant_id=votant["id"],
-                                 personnage_id=votant["personnage"].id, user_id=user.id))
+                                 personnage_id=votant["personnage"].id, user_id=user.id, candidat_id=candidat.id))
     if scrutin.tour == 2:
         candidat.voix_second_tour += 1
     else:

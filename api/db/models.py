@@ -391,7 +391,7 @@ class GuerreTroupes(SQLModel, table=True):
     ville_id: int | None = Field(default=None, foreign_key="villes.id", index=True)  # vidée si la ville disparaît
     ville_title: str | None = Field(default=None)
     title: str
-    effectif: int  # soldats ; un pour cinq habitants de la ville au plus, toutes guerres en cours confondues
+    effectif: int  # soldats ; un par habitant de la ville au plus, toutes guerres en cours confondues
     position: str = Field(default="en_mouvement")  # champ_de_bataille ou en_mouvement
     zone_id: int | None = Field(default=None, foreign_key="cartographie.id")  # champ de bataille, ou destination du mouvement
     status: str = Field(default="mobilisee")  # mobilisee ou demobilisee
@@ -886,6 +886,9 @@ class ScrutinCandidats(SQLModel, table=True):
     voix: int = Field(default=0)
     au_second_tour: bool = Field(default=False)
     voix_second_tour: int = Field(default=0)
+    # Désistement pendant le vote : la candidature reste affichée, ses voix à partir de ce tour sont annulées
+    desiste_tour: int | None = Field(default=None)
+    desiste_at: dt.datetime | None = Field(default=None)
     created_at: dt.datetime = Field(default_factory=dt.datetime.now)
 
 class ScrutinVotants(SQLModel, table=True):
@@ -897,6 +900,8 @@ class ScrutinVotants(SQLModel, table=True):
     votant_id: int
     personnage_id: int | None = Field(default=None, foreign_key="personnages.id")  # qui a glissé le bulletin
     user_id: int | None = Field(default=None, foreign_key="users.id")
+    # Candidat choisi : jamais envoyé par l'API ; sert seulement à rendre sa voix au votant si ce candidat se désiste
+    candidat_id: int | None = Field(default=None)
 
 class ScrutinBulletins(SQLModel, table=True):
     # Vote public : chaque bulletin avec le nom du votant, publié au dépouillement
