@@ -999,7 +999,8 @@ class CandidatureUpdate(EmptyStringAsNone):
 class VoteCreate(EmptyStringAsNone):
     votant_type: str                              # personnage, ville ou civilisation
     votant_id: int
-    candidat_id: int
+    candidat_id: int | None = None                # sans candidat : vote blanc (blanc = True)
+    blanc: bool = False
 
 
 ############### Templates ####################

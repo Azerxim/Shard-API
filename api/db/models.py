@@ -870,6 +870,9 @@ class Scrutins(SQLModel, table=True):
     etape_annoncee: str | None = Field(default=None)   # dernière étape notifiée (vote, tour2) : jamais deux fois
     resultat: str | None = Field(default=None)         # elu, egalite, sans_candidat ou sans_suffrage
     elu_id: int | None = Field(default=None)           # candidat élu (scrutincandidats.id)
+    # Votes blancs : comptés dans la participation, pas dans les suffrages exprimés ; montrés au dépouillement
+    blancs: int = Field(default=0)
+    blancs_second_tour: int = Field(default=0)
     date_rp: dt.date | None = Field(default=None)      # date du scrutin dans le monde : le résultat entre dans les chroniques
     created_by: int | None = Field(default=None, foreign_key="users.id")
     created_at: dt.datetime = Field(default_factory=dt.datetime.now)
@@ -908,7 +911,7 @@ class ScrutinBulletins(SQLModel, table=True):
     id: int | None = Field(default=None, primary_key=True)
     scrutin_id: int = Field(foreign_key="scrutins.id", index=True)
     tour: int = Field(default=1)
-    candidat_id: int = Field(foreign_key="scrutincandidats.id")
+    candidat_id: int | None = Field(default=None, foreign_key="scrutincandidats.id")  # None : vote blanc
     votant_type: str
     votant_id: int
     votant_title: str                                  # personnage, ville ou civilisation, et qui l'a représentée

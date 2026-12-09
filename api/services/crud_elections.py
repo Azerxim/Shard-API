@@ -22,6 +22,8 @@ Scrutins
 - Vote entre deux heures réelles. Secret : on retient qui a voté et le nombre de voix de chaque candidat, jamais le
   lien entre les deux. Public : chaque bulletin est conservé avec le nom du votant. Dans les deux cas, voix et
   bulletins ne sont montrés qu'au dépouillement.
+- Vote blanc : il compte dans la participation (le votant a voté), pas dans les suffrages exprimés ; le nombre de
+  blancs de chaque tour n'est montré qu'au dépouillement. Que des blancs : personne n'est élu (sans suffrage exprimé).
 - Deux tours : sans majorité absolue des suffrages exprimés, les deux premiers (ex aequo compris) s'affrontent au second
   tour, aussi long que le premier. À un tour, ou au second, le plus de voix l'emporte.
 - Égalité en tête (quand aucun second tour n'a lieu) : l'organisateur a choisi à l'ouverture ce qui se passe. Personne
@@ -368,7 +370,7 @@ def _cloturer(db: Session, scrutin: models.Scrutins, resultat: str, elu: models.
         "elu": f"{elu.nom} est élu{' au poste de ' + scrutin.poste_title if scrutin.poste_title else ''}{' par tirage au sort' if scrutin.tirage else ''}." if elu else None,
         "egalite": "Égalité : personne n'est élu.",
         "sans_candidat": "Aucun candidat ne s'est présenté.",
-        "sans_suffrage": "Personne n'a voté.",
+        "sans_suffrage": "Aucun suffrage exprimé : personne n'est élu.",
     }
     _notifier(db, scrutin, destinataires, f"Résultat : {scrutin.title}", textes[resultat])
 
@@ -518,6 +520,8 @@ def scrutin_resume(db: Session, scrutin: models.Scrutins):
         "phase": phase(scrutin),
         "resultat": scrutin.resultat,
         "elu": {"id": elu.id, "nom": elu.nom, "personnage_id": elu.personnage_id} if elu else None,
+        # Votes blancs de chaque tour, au dépouillement seulement (comme les voix)
+        "blancs": {"tour1": scrutin.blancs, "tour2": scrutin.blancs_second_tour} if scrutin.status == "clos" else None,
         "date_rp": scrutin.date_rp,
         "candidats_count": len(_candidats(db, scrutin.id)),
         "created_at": scrutin.created_at,
@@ -876,22 +880,32 @@ def voter(db: Session, user: schemas.Users, ID: int, body: schemas.VoteCreate):
         raise HTTPException(status_code=403, detail="Seul le joueur du personnage votant donne cette voix")
     if _a_vote(db, scrutin, votant["type"], votant["id"]):
         raise HTTPException(status_code=400, detail=f"{votant['title']} a déjà voté")
-    candidat = db.get(models.ScrutinCandidats, body.candidat_id)
-    if not candidat or candidat.scrutin_id != scrutin.id or (scrutin.tour == 2 and not candidat.au_second_tour):
-        raise HTTPException(status_code=400, detail="Ce candidat ne se présente pas à ce tour")
-    if not _en_lice(candidat):
-        raise HTTPException(status_code=400, detail=f"{candidat.nom} s'est désisté : on ne vote plus pour lui")
-
-    db.add(models.ScrutinVotants(scrutin_id=scrutin.id, tour=scrutin.tour, votant_type=votant["type"], votant_id=votant["id"],
-                                 personnage_id=votant["personnage"].id, user_id=user.id, candidat_id=candidat.id))
-    if scrutin.tour == 2:
-        candidat.voix_second_tour += 1
+    candidat = None
+    if body.blanc:
+        # Vote blanc : une participation, sans voix pour personne
+        if scrutin.tour == 2:
+            scrutin.blancs_second_tour += 1
+        else:
+            scrutin.blancs += 1
+        db.add(scrutin)
     else:
-        candidat.voix += 1
-    db.add(candidat)
+        candidat = db.get(models.ScrutinCandidats, body.candidat_id) if body.candidat_id is not None else None
+        if not candidat or candidat.scrutin_id != scrutin.id or (scrutin.tour == 2 and not candidat.au_second_tour):
+            raise HTTPException(status_code=400, detail="Ce candidat ne se présente pas à ce tour")
+        if not _en_lice(candidat):
+            raise HTTPException(status_code=400, detail=f"{candidat.nom} s'est désisté : on ne vote plus pour lui")
+        if scrutin.tour == 2:
+            candidat.voix_second_tour += 1
+        else:
+            candidat.voix += 1
+        db.add(candidat)
+
+    candidat_id = candidat.id if candidat else None
+    db.add(models.ScrutinVotants(scrutin_id=scrutin.id, tour=scrutin.tour, votant_type=votant["type"], votant_id=votant["id"],
+                                 personnage_id=votant["personnage"].id, user_id=user.id, candidat_id=candidat_id))
     if scrutin.mode == "public":
         qui = votant["title"] if votant["type"] == "personnage" else f"{votant['title']} (par {votant['personnage'].name})"
-        db.add(models.ScrutinBulletins(scrutin_id=scrutin.id, tour=scrutin.tour, candidat_id=candidat.id,
+        db.add(models.ScrutinBulletins(scrutin_id=scrutin.id, tour=scrutin.tour, candidat_id=candidat_id,
                                        votant_type=votant["type"], votant_id=votant["id"], votant_title=qui))
     db.commit()
     return read_scrutin(db, user, scrutin.id)
