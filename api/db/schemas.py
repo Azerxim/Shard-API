@@ -823,6 +823,7 @@ class Cartographie(BaseModel):
     coordinates: str
     text_size: int | None = None            # Texte : taille en pixels (8 à 64)
     text_background: bool | None = None     # Texte : avec (True) ou sans fond
+    text_zoom: int | None = None            # Texte : zoom où il a sa taille (-10 à 10)
 
 class CartographieCreate(BaseModel):
     title: str | None = None
@@ -836,6 +837,7 @@ class CartographieCreate(BaseModel):
     coordinates: str
     text_size: int | None = None            # Texte : taille en pixels (8 à 64)
     text_background: bool | None = None     # Texte : avec (True) ou sans fond
+    text_zoom: int | None = None            # Texte : zoom où il a sa taille (-10 à 10)
 
 class CartographieUpdate(BaseModel):
     title: str | None = None
@@ -849,6 +851,7 @@ class CartographieUpdate(BaseModel):
     coordinates: str | None = None
     text_size: int | None = None            # Texte : taille en pixels (8 à 64)
     text_background: bool | None = None     # Texte : avec (True) ou sans fond
+    text_zoom: int | None = None            # Texte : zoom où il a sa taille (-10 à 10)
 
 ############### Statistiques du monde ####################
 
