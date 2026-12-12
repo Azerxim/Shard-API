@@ -226,6 +226,9 @@ class CivilisationCreate(EmptyDatesAsNone):
     is_civilisation_dirigeante: bool | None = True
     dirigeante_civilisation_id: int | None = 0
 
+class CivilisationInactivite(BaseModel):
+    inactive: bool                          # True : mise en inactif ; False : réactivation
+
 class Ville(EmptyDatesAsNone):
     id: int
     title: str

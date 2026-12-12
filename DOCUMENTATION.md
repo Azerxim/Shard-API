@@ -339,7 +339,7 @@ Toutes les tables ont une clé `id` entière. Les dates de création sont rempli
 
 | Table | Contenu |
 | --- | --- |
-| `civilisations` | `title`, `description`, `date_founded`, `gouvernement_id`, `color` (en-tête de la fiche, couleur par défaut des marqueurs et frontières sur la carte ; `""` la retire), `icon` (blason, FontAwesome), `is_public`, vassalité (`is_civilisation_dirigeante`, `dirigeante_civilisation_id`) |
+| `civilisations` | `title`, `description`, `date_founded`, `gouvernement_id`, `color` (en-tête de la fiche, couleur par défaut des marqueurs et frontières sur la carte ; `""` la retire), `icon` (blason, FontAwesome), `is_public`, inactivité (`is_inactive`, `inactive_at`, `inactive_by`, `is_public_avant_inactivite` : `PUT /civilisations/{id}/inactivite {inactive}`, modérateurs RP et administrateurs ; la civilisation, ses villes et ses quartiers deviennent privés et retrouvent leur visibilité à la réactivation, leurs dirigeants ne peuvent pas les rendre publics entre-temps), vassalité (`is_civilisation_dirigeante`, `dirigeante_civilisation_id`) |
 | `civilisationmembers` | `user_id`, `civilisation_id`, `role` (Fondateur, Admin, Membre) |
 | `gouvernements` | `title`, `type`, `description`, `devise`, `hymne`, `civilisation_id` |
 | `villes` | `title`, `population`, `founded_date`, `dimension_id`, `x`, `z`, `is_public`, `is_capital`, `civilisation_id` |

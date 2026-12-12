@@ -174,6 +174,13 @@ class Civilisations(SQLModel, table=True):
     is_public: bool | None = Field(default=None)
     created_at: dt.datetime | None = Field(default=None)
 
+    # Inactivité, décidée par un modérateur RP ou un administrateur (crud.set_civilisation_inactive) : la civilisation,
+    # ses villes et ses quartiers deviennent privés ; is_public_avant_inactivite garde leur réglage, rétabli au retour
+    is_inactive: bool | None = Field(default=False)
+    inactive_at: dt.datetime | None = Field(default=None)
+    inactive_by: int | None = Field(default=None, foreign_key="users.id")
+    is_public_avant_inactivite: bool | None = Field(default=None)
+
     is_civilisation_dirigeante: bool | None = Field(default=True)
     dirigeante_civilisation_id: int | None = Field(default=0)
 
@@ -192,6 +199,8 @@ class Villes(SQLModel, table=True):
     is_public: bool | None = Field(default=None)
     is_capital: bool | None = Field(default=None)
     created_at: dt.datetime | None = Field(default=None)
+    # Visibilité choisie, mise de côté pendant l'inactivité de la civilisation (la ville est alors privée)
+    is_public_avant_inactivite: bool | None = Field(default=None)
     
     civilisation_id: int | None = Field(default=None, foreign_key="civilisations.id")
 
@@ -208,6 +217,8 @@ class Quartiers(SQLModel, table=True):
 
     is_public: bool | None = Field(default=None)
     created_at: dt.datetime | None = Field(default=None)
+    # Visibilité choisie, mise de côté pendant l'inactivité de la civilisation (le quartier est alors privé)
+    is_public_avant_inactivite: bool | None = Field(default=None)
     
     ville_id: int | None = Field(default=None, foreign_key="villes.id")
 

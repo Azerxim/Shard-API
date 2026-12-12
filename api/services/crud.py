@@ -272,6 +272,27 @@ def get_users(db: Session, skip: int = 0, limit: int = 100):
     results = db.exec(statement)
     return results.all()
 
+def get_moderateurs_publics(db: Session):
+    # Liste publique de l'équipe de modération (routes/users.py, /users/moderateurs) : modérateurs RP d'abord, puis
+    # administrateurs, chacun par nom ; un administrateur aussi modérateur RP n'apparaît qu'une fois. Profils masqués
+    # exclus (choix du joueur ; écarte aussi le compte technique d'administration)
+    statement = select(models.Users).where(
+        models.Users.is_disabled == False, models.Users.is_visible != False,  # noqa: E712
+        (models.Users.is_moderateur == True) | (models.Users.is_admin == True),  # noqa: E712
+    )
+    users = sorted(db.exec(statement).all(), key=lambda u: (0 if u.is_moderateur else 1, (u.full_name or u.username or "").lower()))
+    return [
+        {
+            "id": user.id,
+            "username": user.username,
+            "full_name": user.full_name,
+            "image_url": user.image_url,
+            "is_moderateur": bool(user.is_moderateur),
+            "is_admin": bool(user.is_admin),
+        }
+        for user in users
+    ]
+
 def build_user_read(user: models.Users, include_email: bool = False):
     """Profil renvoyé par l'API. L'e-mail n'est joint que pour le propriétaire du compte
     ou un administrateur (include_email=True) : il ne sort jamais d'un profil public."""
@@ -1002,7 +1023,8 @@ def update_civilisation(db: Session, user: schemas.Users, civilisationID: int, v
             db_civilisation.description = v_civilisation.description
         if v_civilisation.date_founded is not None:
             db_civilisation.date_founded = v_civilisation.date_founded
-        if v_civilisation.is_public is not None:
+        # Inactive : la civilisation reste privée, sa visibilité ne change qu'à la réactivation (modération)
+        if v_civilisation.is_public is not None and not db_civilisation.is_inactive:
             db_civilisation.is_public = v_civilisation.is_public
         if v_civilisation.gouvernement_id is not None:
             db_civilisation.gouvernement_id = v_civilisation.gouvernement_id
@@ -1022,6 +1044,61 @@ def update_civilisation(db: Session, user: schemas.Users, civilisationID: int, v
         db.refresh(db_civilisation)
         return get_civilisation_by_id(db=db, ID=civilisationID)
     return {"error": 404, "text": "La civilisation n'a pas été trouvée"}
+
+def _visibilite_si_inactive(db: Session, element, civilisationID: int | None):
+    # Ville ou quartier d'une civilisation inactive : la visibilité demandée est mise de côté jusqu'à la réactivation,
+    # l'élément reste privé
+    db_civilisation = get_civilisation_by_id(db, civilisationID) if civilisationID else None
+    if db_civilisation and db_civilisation.is_inactive:
+        element.is_public_avant_inactivite = element.is_public
+        element.is_public = False
+
+def _elements_de_civilisation(db: Session, civilisationID: int):
+    # La civilisation, ses villes et leurs quartiers : tout ce que l'inactivité rend privé
+    villes = get_villes_by_civilisation_id(db, civilisationID, limit=10000)
+    quartiers = [quartier for ville in villes for quartier in get_quartiers_by_ville_id(db, ville.id, limit=10000)]
+    return villes + quartiers
+
+def set_civilisation_inactive(db: Session, user: schemas.Users, civilisationID: int, inactive: bool):
+    # Modérateurs RP et administrateurs seulement. Inactive : plus rien de la civilisation n'est public (fiche, villes,
+    # quartiers, carte, listes) ; ses membres la voient toujours. Réactivée : chacun retrouve sa visibilité d'avant.
+    if not (user and not user.is_disabled and (user.is_admin or user.is_moderateur)):
+        raise HTTPException(status_code=403, detail="Seul un modérateur RP ou un administrateur peut rendre une civilisation inactive")
+    db_civilisation = get_civilisation_by_id(db, civilisationID)
+    if not db_civilisation:
+        raise HTTPException(status_code=404, detail="La civilisation n'existe pas")
+    if bool(db_civilisation.is_inactive) == inactive:
+        return db_civilisation
+
+    for element in [db_civilisation, *_elements_de_civilisation(db, civilisationID)]:
+        if inactive:
+            element.is_public_avant_inactivite = element.is_public
+            element.is_public = False
+        else:
+            if element.is_public_avant_inactivite is not None:
+                element.is_public = element.is_public_avant_inactivite
+            element.is_public_avant_inactivite = None
+        db.add(element)
+    db_civilisation.is_inactive = inactive
+    db_civilisation.inactive_at = dt.datetime.now() if inactive else None
+    db_civilisation.inactive_by = user.id if inactive else None
+    db.commit()
+    db.refresh(db_civilisation)
+
+    from . import crud_notifications  # import local : crud_notifications importe crud
+    if inactive:
+        crud_notifications.notifier(
+            db, crud_notifications.gestionnaires(db, "civilisation", civilisationID), "decision",
+            f"{db_civilisation.title} est inactive",
+            "La modération l'a rendue inactive : elle, ses villes et ses quartiers ne sont plus visibles du public. Contactez un modérateur RP (liste dans Aides, onglet Modérateurs RP) pour la réactiver.",
+            f"/civilisation/{civilisationID}", sauf=user.id)
+    else:
+        crud_notifications.notifier(
+            db, crud_notifications.gestionnaires(db, "civilisation", civilisationID), "decision",
+            f"{db_civilisation.title} est de nouveau active",
+            "La modération l'a réactivée : elle, ses villes et ses quartiers retrouvent leur visibilité.",
+            f"/civilisation/{civilisationID}", sauf=user.id)
+    return db_civilisation
 
 def add_member_to_civilisation(db: Session, user: schemas.Users, civilisationID: int, new_member_id: int, role: str):
     # Vérification de l'existence de la civilisation
@@ -1269,6 +1346,7 @@ def create_ville(db: Session, user: schemas.Users, v_ville: schemas.VilleCreate)
         is_public = v_ville.is_public,
         created_at = dt.datetime.today()
     )
+    _visibilite_si_inactive(db, db_ville, v_ville.civilisation_id)
     
     db.add(db_ville)
     db.commit()
@@ -1345,6 +1423,7 @@ def update_ville(db: Session, user: schemas.Users, villeID: int, v_ville: schema
             db_ville.is_capital = v_ville.is_capital
         if v_ville.is_public is not None:
             db_ville.is_public = v_ville.is_public
+            _visibilite_si_inactive(db, db_ville, db_ville.civilisation_id)
         db.add(db_ville)
         db.commit()
         db.refresh(db_ville)
@@ -1386,6 +1465,7 @@ def create_quartier(db: Session, user: schemas.Users, v_quartier: schemas.Quarti
         is_public = v_quartier.is_public,
         created_at = dt.datetime.today()
     )
+    _visibilite_si_inactive(db, db_quartier, db_ville.civilisation_id)
     
     db.add(db_quartier)
     db.commit()
@@ -1443,6 +1523,8 @@ def update_quartier(db: Session, user: schemas.Users, quartierID: int, v_quartie
             db_quartier.founded_date = v_quartier.founded_date
         if v_quartier.is_public is not None:
             db_quartier.is_public = v_quartier.is_public
+            db_ville_quartier = get_ville_by_id(db, db_quartier.ville_id)
+            _visibilite_si_inactive(db, db_quartier, db_ville_quartier.civilisation_id if db_ville_quartier else None)
         db.add(db_quartier)
         db.commit()
         db.refresh(db_quartier)

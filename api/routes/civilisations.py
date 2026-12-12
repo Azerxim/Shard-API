@@ -64,6 +64,13 @@ def update_civilisation(current_user: Annotated[schemas.Users, Depends(crud.secu
         raise HTTPException(status_code=400, detail=jsonable_encoder({'code': 400, 'text': f"Une erreur est survenue lors de la mise à jour de la civilisation"}))
     return JSONResponse(content=jsonable_encoder({'code': 200, 'text': f"La civilisation a été mise à jour", 'civilisation': update}))
 
+@router.put("/{CivilisationID}/inactivite", tags=["Civilisations"])
+def set_civilisation_inactivite(current_user: Annotated[schemas.Users, Depends(crud.secu_get_current_active_user)], CivilisationID: int, body: schemas.CivilisationInactivite, db: Session = Depends(get_db)):
+    # Modérateurs RP et administrateurs : une civilisation inactive (et ses villes, ses quartiers) n'est plus publique
+    civilisation = crud.set_civilisation_inactive(db=db, user=current_user, civilisationID=CivilisationID, inactive=body.inactive)
+    texte = "La civilisation est désormais inactive : elle n'apparaît plus en public" if civilisation.is_inactive else "La civilisation est de nouveau active"
+    return JSONResponse(content=jsonable_encoder({'code': 200, 'text': texte, 'civilisation': civilisation}))
+
 #endregion
 # -----------------------------------------------
 # region Members

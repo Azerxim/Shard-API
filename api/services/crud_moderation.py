@@ -41,12 +41,18 @@ def _a_traiter(db: Session, user: schemas.Users):
 def _suivi(db: Session):
     guerres = db.exec(select(models.Guerres).where(models.Guerres.status == "en_cours").order_by(models.Guerres.validated_at)).all()
     fermes = db.exec(select(models.Fermes).where(models.Fermes.status == "a_corriger").order_by(models.Fermes.decision_at)).all()
+    inactives = db.exec(select(models.Civilisations).where(models.Civilisations.is_inactive == True).order_by(models.Civilisations.inactive_at)).all()  # noqa: E712
     scellees = db.exec(
         select(models.ActionsSecretes).where(models.ActionsSecretes.revealed_at.is_(None)).order_by(models.ActionsSecretes.created_at)
     ).all()
     return {
         "guerres": [crud_conflits.guerre_infos(db, guerre) for guerre in guerres],
         "fermes": [crud_fermes.ferme_infos(db, ferme) for ferme in fermes],
+        # Civilisations rendues inactives (plus rien de public), à réactiver depuis leur fiche
+        "civilisations_inactives": [
+            {"id": civ.id, "title": civ.title, "inactive_at": civ.inactive_at, "moderateur": crud_conflits._user_summary(db, civ.inactive_by)}
+            for civ in inactives
+        ],
         # Existence seulement : le contenu se lit (et la lecture se trace) sur la page des actions secrètes
         # Un pacte proposé mais pas encore signé n'existe que pour ses deux parties
         "actions_scellees": [crud_actions.action_publique(db, action) | {"reveal_at": action.reveal_at} for action in scellees if crud_actions.est_scellee(action)],

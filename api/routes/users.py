@@ -78,6 +78,12 @@ def read_user_by_id(user_id: int, viewer: Annotated[schemas.Users | None, Depend
         raise HTTPException(status_code=404, detail="Utilisateur non trouvé")
     return crud.build_user_read(db_user, include_email=crud.viewer_sees_private(viewer, db_user.id))
 
+@router.get("/moderateurs")
+def read_moderateurs(db: Session = Depends(get_db)):
+    """Modérateurs RP puis administrateurs (mêmes pouvoirs de modération), comptes actifs : liste publique, pour savoir
+    à qui s'adresser. Profils visibles seulement ; ni e-mail ni autre donnée privée."""
+    return JSONResponse(content=jsonable_encoder(crud.get_moderateurs_publics(db)))
+
 @router.get("/list", response_model=List[schemas.UserRead])
 async def get_users_list(current_user: Annotated[schemas.Users, Depends(crud.secu_get_current_active_admin)], db: Session = Depends(get_db)):
     """Récupérer la liste de tous les utilisateurs (admin uniquement)"""
