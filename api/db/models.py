@@ -617,6 +617,8 @@ class Cartographie(SQLModel, table=True):
     text_background: bool | None = Field(default=None)
     # Zoom de la carte où le texte a sa taille (vide : 0, un bloc par pixel) : plus loin, il rétrécit avec la carte
     text_zoom: int | None = Field(default=None)
+    # Texte figé : collé à la carte, il grossit aussi en zoomant au-delà de text_zoom ; vide : il garde sa taille plus près
+    text_fixed: bool | None = Field(default=None)
 
 class MarcheJours(SQLModel, table=True):
     # Jours d'ouverture d'une zone commerciale (cartographie de type "commerciale"), voir services/crud_marches.py

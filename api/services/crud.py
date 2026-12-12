@@ -2527,6 +2527,7 @@ def create_cartographie(db: Session, user: schemas.Users, v_cartographie: schema
         text_size = v_cartographie.text_size,
         text_background = v_cartographie.text_background,
         text_zoom = v_cartographie.text_zoom,
+        text_fixed = v_cartographie.text_fixed,
     )
 
     db.add(db_cartographie)
