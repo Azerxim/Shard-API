@@ -821,6 +821,8 @@ class Cartographie(BaseModel):
     dimension_id: int
     shape_type: str
     coordinates: str
+    text_size: int | None = None            # Texte : taille en pixels (8 à 64)
+    text_background: bool | None = None     # Texte : avec (True) ou sans fond
 
 class CartographieCreate(BaseModel):
     title: str | None = None
@@ -832,6 +834,8 @@ class CartographieCreate(BaseModel):
     dimension_id: int
     shape_type: str
     coordinates: str
+    text_size: int | None = None            # Texte : taille en pixels (8 à 64)
+    text_background: bool | None = None     # Texte : avec (True) ou sans fond
 
 class CartographieUpdate(BaseModel):
     title: str | None = None
@@ -843,6 +847,8 @@ class CartographieUpdate(BaseModel):
     dimension_id: int | None = None
     shape_type: str | None = None
     coordinates: str | None = None
+    text_size: int | None = None            # Texte : taille en pixels (8 à 64)
+    text_background: bool | None = None     # Texte : avec (True) ou sans fond
 
 ############### Statistiques du monde ####################
 

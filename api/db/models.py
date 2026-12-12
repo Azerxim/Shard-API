@@ -612,6 +612,9 @@ class Cartographie(SQLModel, table=True):
     dimension_id: int = Field(foreign_key="dimensions.id")
     shape_type: str | None = Field(default=None)  # e.g., "point", "line", "polygon"
     coordinates: str | None = Field(default=None)  # Stored as JSON string
+    # Textes (shape_type "Text") : taille en pixels (vide : 13) et fond sombre (vide : avec fond, rendu d'origine)
+    text_size: int | None = Field(default=None)
+    text_background: bool | None = Field(default=None)
 
 class MarcheJours(SQLModel, table=True):
     # Jours d'ouverture d'une zone commerciale (cartographie de type "commerciale"), voir services/crud_marches.py

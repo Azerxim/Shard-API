@@ -389,7 +389,7 @@ Toutes les tables ont une clé `id` entière. Les dates de création sont rempli
 | Table | Contenu |
 | --- | --- |
 | `dimensions` | `title`, `link` (nom de la carte dans ShardUI-2-Maps, ex. `tetrago`), `description` |
-| `cartographie` | Forme sur la carte : `type` (`civilisation`, `ville`, `quartier`, `guerre`), `type_id`, `dimension_id`, `shape_type`, `coordinates` (JSON, format Leaflet `[-z, x]`), `color`, `text` |
+| `cartographie` | Forme sur la carte : `type` (`civilisation`, `ville`, `quartier`, `guerre`), `type_id`, `dimension_id`, `shape_type`, `coordinates` (JSON, format Leaflet `[-z, x]`), `color` (vide : couleur de la civilisation ou du type), `text`, `text_size` (texte : 8 à 64 px, vide = 13) et `text_background` (texte : avec ou sans fond sombre, vide = avec) |
 
 ### Statistiques du monde
 

@@ -2495,9 +2495,17 @@ def check_cartographie_coordinates(coordinates: str):
     except (TypeError, ValueError):
         raise HTTPException(status_code=400, detail="Les coordonnées doivent être au format JSON")
 
+# Taille d'un texte de carte, en pixels
+TEXTE_CARTE_TAILLE_MIN, TEXTE_CARTE_TAILLE_MAX = 8, 64
+
+def check_cartographie_text_size(text_size: int | None):
+    if text_size is not None and not TEXTE_CARTE_TAILLE_MIN <= text_size <= TEXTE_CARTE_TAILLE_MAX:
+        raise HTTPException(status_code=400, detail=f"La taille d'un texte va de {TEXTE_CARTE_TAILLE_MIN} à {TEXTE_CARTE_TAILLE_MAX} pixels")
+
 def create_cartographie(db: Session, user: schemas.Users, v_cartographie: schemas.CartographieCreate):
     check_cartographie_authorisation(db, user, v_cartographie.type, v_cartographie.type_id)
     check_cartographie_coordinates(v_cartographie.coordinates)
+    check_cartographie_text_size(v_cartographie.text_size)
     if not get_dimension_by_id(db, v_cartographie.dimension_id):
         raise HTTPException(status_code=404, detail="La dimension n'existe pas")
 
@@ -2510,7 +2518,9 @@ def create_cartographie(db: Session, user: schemas.Users, v_cartographie: schema
         shape_type = v_cartographie.shape_type,
         coordinates = v_cartographie.coordinates,
         type = v_cartographie.type,
-        type_id = v_cartographie.type_id
+        type_id = v_cartographie.type_id,
+        text_size = v_cartographie.text_size,
+        text_background = v_cartographie.text_background,
     )
 
     db.add(db_cartographie)
@@ -2556,6 +2566,7 @@ def update_cartographie(db: Session, user: schemas.Users, cartographieID: int, v
         check_cartographie_authorisation(db, user, new_type, new_type_id)
     if v_cartographie.coordinates is not None:
         check_cartographie_coordinates(v_cartographie.coordinates)
+    check_cartographie_text_size(v_cartographie.text_size)
     if v_cartographie.dimension_id is not None and not get_dimension_by_id(db, v_cartographie.dimension_id):
         raise HTTPException(status_code=404, detail="La dimension n'existe pas")
 
