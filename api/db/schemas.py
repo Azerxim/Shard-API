@@ -203,6 +203,8 @@ class Civilisation(EmptyDatesAsNone):
     description: str | None = None
     date_founded: datetime.datetime | None = None
     gouvernement_id: int | None = None
+    color: str | None = None
+    icon: str | None = None
     
     is_public: bool | None = None
     created_at: datetime.datetime | None = None
@@ -218,6 +220,8 @@ class CivilisationCreate(EmptyDatesAsNone):
     description: str | None = None
     date_founded: datetime.datetime | None = None
     gouvernement_id: int | None = None
+    color: str | None = None                # "" : aucune couleur (en-tête et frontières par défaut)
+    icon: str | None = None
     is_public: bool | None = None
     is_civilisation_dirigeante: bool | None = True
     dirigeante_civilisation_id: int | None = 0

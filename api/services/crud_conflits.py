@@ -77,7 +77,8 @@ def _entity_summary(db: Session, entity_type: str, entity_id: int, archived_titl
         # deleted : l'entité n'existe plus (lien inutile) ; son nom reste dans les archives des guerres
         return {"type": entity_type, "id": entity_id, "title": archived_title or "Entité supprimée", "is_public": False, "deleted": True}
     summary = {"type": entity_type, "id": entity.id, "title": entity.title, "is_public": entity.is_public}
-    if entity_type == "religion":
+    if entity_type in ("religion", "civilisation"):
+        # Couleur et icône de l'emblème (blason d'une civilisation, symbole d'une religion)
         summary.update({"color": entity.color, "icon": entity.icon})
     return summary
 

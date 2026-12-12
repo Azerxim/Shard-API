@@ -902,6 +902,8 @@ def create_civilisation(db: Session, user: schemas.Users, v_civilisation: schema
         title = v_civilisation.title,
         description = v_civilisation.description,
         date_founded = v_civilisation.date_founded,
+        color = (v_civilisation.color or "").strip() or None,
+        icon = (v_civilisation.icon or "").strip() or None,
         is_public = v_civilisation.is_public,
         is_civilisation_dirigeante = v_civilisation.is_civilisation_dirigeante,
         dirigeante_civilisation_id = v_civilisation.dirigeante_civilisation_id,
@@ -1004,6 +1006,11 @@ def update_civilisation(db: Session, user: schemas.Users, civilisationID: int, v
             db_civilisation.is_public = v_civilisation.is_public
         if v_civilisation.gouvernement_id is not None:
             db_civilisation.gouvernement_id = v_civilisation.gouvernement_id
+        # Chaîne vide : couleur ou icône retirée (retour aux valeurs par défaut)
+        if v_civilisation.color is not None:
+            db_civilisation.color = v_civilisation.color.strip() or None
+        if v_civilisation.icon is not None:
+            db_civilisation.icon = v_civilisation.icon.strip() or None
         if v_civilisation.is_civilisation_dirigeante is not None:
             db_civilisation.is_civilisation_dirigeante = v_civilisation.is_civilisation_dirigeante
             if v_civilisation.is_civilisation_dirigeante:
@@ -2416,7 +2423,7 @@ def create_cartographie(db: Session, user: schemas.Users, v_cartographie: schema
         title = v_cartographie.title or "",
         description = v_cartographie.description,
         text = v_cartographie.text,
-        color = v_cartographie.color,
+        color = v_cartographie.color or None,  # vide : couleur de la civilisation ou du type
         dimension_id = v_cartographie.dimension_id,
         shape_type = v_cartographie.shape_type,
         coordinates = v_cartographie.coordinates,
@@ -2471,7 +2478,10 @@ def update_cartographie(db: Session, user: schemas.Users, cartographieID: int, v
         raise HTTPException(status_code=404, detail="La dimension n'existe pas")
 
     for field, value in v_cartographie.model_dump(exclude_unset=True).items():
-        if value is not None:
+        if field == "color" and value == "":
+            # Couleur retirée : la zone prend celle de sa civilisation (frontières, marqueurs) ou celle du type
+            db_cartographie.color = None
+        elif value is not None:
             setattr(db_cartographie, field, value)
     db.add(db_cartographie)
     db.commit()

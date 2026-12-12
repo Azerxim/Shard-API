@@ -166,6 +166,10 @@ class Civilisations(SQLModel, table=True):
     description_longue: str | None = Field(default=None)
     date_founded: dt.date | None = Field(default=None)
     gouvernement_id: int | None = Field(default=None, foreign_key="gouvernements.id")
+    # Couleur de la civilisation : en-tête de sa fiche, et couleur par défaut de ses frontières sur la carte
+    # (marqueurs, villes, quartiers sans couleur propre) ; icône FontAwesome de son blason ("fa-solid fa-chess-rook")
+    color: str | None = Field(default=None)
+    icon: str | None = Field(default=None)
 
     is_public: bool | None = Field(default=None)
     created_at: dt.datetime | None = Field(default=None)
