@@ -264,6 +264,7 @@ Shard-API/
 │   │   ├── crud_chroniques.py   # Chroniques : frise déduite des données, faits marquants
 │   │   ├── crud_lignees.py      # Liens de parenté, maisons nobles et leur arbre
 │   │   ├── crud_notifications.py # Notifications du site (cloche) : destinataires, envoi, lecture
+│   │   ├── crud_historique.py   # Historique des modifications des fiches (auteur, date, champs avant / après)
 │   │   ├── fichiers.py          # Images envoyées (./uploads) : format, taille, nom aléatoire
 │   │   ├── crud_livres.py       # Liens des livres (religion, commerce, alliance, personnage)
 │   │   └── crud_nettoyage.py    # Cohérence des suppressions et références orphelines
@@ -502,7 +503,7 @@ L'administrateur du site a toujours accès.
 | GET | `/villes/list` | — | Villes |
 | GET | `/villes/id/{VilleID}` | — | Une ville |
 | POST | `/villes/create` | Fondateur/Admin | Crée une ville |
-| PUT | `/villes/update/{VilleID}` | Fondateur/Admin | Met à jour |
+| PUT | `/villes/update/{VilleID}` | Fondateur/Admin | Met à jour (ville entière ; `introduction` : texte brut de 500 caractères au plus, affiché sur la carte ; `description` : Markdown de la fiche) |
 | DELETE | `/villes/delete?VilleID=` | Fondateur/Admin | Supprime avec ses quartiers |
 | GET | `/quartiers/list` | — | Quartiers |
 | GET | `/quartiers/id/{QuartierID}` | — | Un quartier |
@@ -880,6 +881,27 @@ administrateur seulement) + somme des écarts acceptés, jamais négative. Les a
   absent du registre, de `/read` et du suivi des modérateurs ; il n'est jamais révélable ni révélé à date fixe. Signé,
   il se comporte comme une action scellée ; les dirigeants des deux parties en sont auteurs et chacun peut le révéler.
   Une date de révélation passée avant la signature empêche de signer (le pacte doit être reproposé).
+
+### Historique des modifications
+
+`GET /api/historique/{type}/{id}?skip=&limit=` (type : civilisation, ville, quartier, religion, commerce, alliance,
+personnage), du plus récent au plus ancien, 20 par page (100 au plus) :
+`{ entrees: [{ id, action, date, auteur: { id, nom }, champs: [{ champ, label, format, avant, apres }] }], suite }`.
+
+- Écrit par `crud_historique.enregistrer` après le commit de chaque modification : `update_civilisation`, `update_ville`,
+  `update_quartier`, `update_religion`, `update_commerce`, `crud_conflits.update_alliance`, `crud_personnages`
+  (fiche, portrait, skin) et `crud_descriptions.modifier` (action `modification`) ; `update_gouvernement` dans
+  l'historique de la civilisation (`gouvernement` : nom, régime, description, devise, hymne) ; créations, modifications
+  et suppressions de tracés (`frontieres`) : civilisation, ville, quartier, et zones destructibles ou commerciales
+  dans l'historique de leur ville. Une erreur d'historique n'empêche jamais la modification.
+- Valeurs en texte lisible au moment de la modification : identifiants remplacés par le nom de l'élément lié,
+  visibilité « Publique » / « Privée », booléens « Oui » / « Non ». `format` : `valeur`, `texte` (long, Markdown),
+  `date` (date RP, AAAA-MM-JJ), `couleur`.
+- Modifications successives d'un même auteur, de même action, sur la même fiche à moins de 10 minutes : une seule
+  entrée (valeur avant la première, après la dernière ; supprimée si tout revient à l'état initial).
+- Lecture : publique pour une fiche publique (un personnage l'est toujours) ; fiche privée : ses membres et
+  gestionnaires, les modérateurs RP et les administrateurs, 403 sinon.
+- Effacé avec la fiche (`crud_nettoyage.supprimer_historique`) ; un compte supprimé y garde son nom (`user_name`).
 
 ### Notifications
 

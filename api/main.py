@@ -35,6 +35,7 @@ from .routes.chroniques import router as chroniques_router
 from .routes.lignees import router as lignees_router
 from .routes.descriptions import router as descriptions_router
 from .routes.elections import router as elections_router
+from .routes.historique import router as historique_router
 
 
 ################# App Initialization #################
@@ -160,6 +161,7 @@ app.include_router(lignees_router)
 
 app.include_router(descriptions_router)
 app.include_router(elections_router)
+app.include_router(historique_router)
 
 ################# 404 Handler #################
 

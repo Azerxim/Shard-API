@@ -19,7 +19,9 @@ Ce module ne dépend que des modèles (crud, crud_conflits et crud_personnages p
 - Livre : ses chapitres (supprimés avec lui par crud ; rattrapés ici au démarrage).
 - Livre, civilisation, religion, commerce, alliance, guerre, personnage : liens des livres (table livresliens, voir crud_livres),
   et des journaux pour ces entités (table journauxliens).
-- Utilisateur : adhésions, comptes liés, sessions, personnages ; refusé tant qu'il est fondateur.
+- Utilisateur : adhésions, comptes liés, sessions, personnages ; refusé tant qu'il est fondateur. Ses modifications
+  restent dans l'historique des fiches, sous le nom qu'il avait.
+- Civilisation, ville, quartier, religion, commerce, alliance, personnage : historique des modifications (crud_historique).
 
 Guerres : une déclaration non validée dont un chef de camp disparaît est retirée ; une guerre commencée reste archivée
 (nom de l'entité conservé dans entity_title). En cours, un autre engagé du camp prend la tête, sinon la guerre se termine.
@@ -85,6 +87,7 @@ def detacher_personnage(db: Session, personnageID: int):
         for row in _all(db, model, model.personnage_id == personnageID):
             row.personnage_id = None
             db.add(row)
+    supprimer_historique(db, "personnage", personnageID)
 
 def supprimer_liens_livres(db: Session, entity_type: str, entity_id: int):
     # Liens des livres et des journaux vers l'entité supprimée ; entity_type "livre" : tous les liens du livre
@@ -95,6 +98,11 @@ def supprimer_liens_livres(db: Session, entity_type: str, entity_id: int):
     if entity_type != "livre":
         for lien in _all(db, models.JournauxLiens, models.JournauxLiens.entity_type == entity_type, models.JournauxLiens.entity_id == entity_id):
             db.delete(lien)
+
+def supprimer_historique(db: Session, entity_type: str, entity_id: int):
+    # Historique des modifications de la fiche supprimée (crud_historique)
+    for entree in _all(db, models.HistoriqueModifications, models.HistoriqueModifications.entity_type == entity_type, models.HistoriqueModifications.entity_id == entity_id):
+        db.delete(entree)
 
 def supprimer_scrutins(db: Session, entity_type: str, entity_id: int):
     for scrutin in _all(db, models.Scrutins, models.Scrutins.entity_type == entity_type, models.Scrutins.entity_id == entity_id):
@@ -252,6 +260,7 @@ def retirer_des_guerres(db: Session, entity_type: str, entity_id: int, title: st
 
 def detacher_quartier(db: Session, quartierID: int):
     vider_residence(db, "quartier", quartierID)
+    supprimer_historique(db, "quartier", quartierID)
 
 def detacher_ville(db: Session, villeID: int):
     for link in _all(db, models.VillesReligions, models.VillesReligions.ville_id == villeID):
@@ -271,6 +280,7 @@ def detacher_ville(db: Session, villeID: int):
         db.add(compagnie)
     vider_residence(db, "ville", villeID)
     supprimer_postes(db, "ville", villeID)
+    supprimer_historique(db, "ville", villeID)
 
 def detacher_religion(db: Session, religionID: int, title: str | None):
     retirer_des_guerres(db, "religion", religionID, title)
@@ -279,6 +289,7 @@ def detacher_religion(db: Session, religionID: int, title: str | None):
     for personnage in _all(db, models.Personnages, models.Personnages.religion_id == religionID):
         personnage.religion_id = None
         db.add(personnage)
+    supprimer_historique(db, "religion", religionID)
 
 def detacher_civilisation(db: Session, civilisationID: int, title: str | None):
     retirer_civilisation_des_alliances(db, civilisationID)
@@ -299,6 +310,7 @@ def detacher_civilisation(db: Session, civilisationID: int, title: str | None):
         db.add(maison)
     supprimer_scrutins(db, "civilisation", civilisationID)
     supprimer_postes(db, "civilisation", civilisationID)
+    supprimer_historique(db, "civilisation", civilisationID)
 
 #endregion
 #region Utilisateurs
@@ -341,6 +353,7 @@ def detacher_utilisateur(db: Session, user: models.Users):
         (models.Evenements, "created_by"), (models.ChroniquesFaits, "created_by"),
         (models.Maisons, "created_by"), (models.PersonnageLiens, "demande_par"),
         (models.Scrutins, "created_by"), (models.ScrutinCandidats, "user_id"), (models.ScrutinVotants, "user_id"),
+        (models.HistoriqueModifications, "user_id"),
     ):
         for row in _all(db, model, getattr(model, attribute) == user.id):
             setattr(row, attribute, None)

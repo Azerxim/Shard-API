@@ -16,7 +16,7 @@ from sqlmodel import Session, select
 
 from ..core import utils
 from ..db import models, schemas
-from . import crud_nettoyage, crud_notifications
+from . import crud_historique, crud_nettoyage, crud_notifications
 from .temporalite import date_rp_du_jour, date_rp_texte
 from . import annonces
 from .crud import (
@@ -200,6 +200,7 @@ def create_alliance(db: Session, user: schemas.Users, v_alliance: schemas.Allian
 def update_alliance(db: Session, user: schemas.Users, ID: int, v_alliance: schemas.AllianceUpdate):
     db_alliance = _require_alliance(db, ID)
     _require_alliance_chef(db, user, db_alliance)
+    avant = crud_historique.instantane_fiche("alliance", db_alliance)
     data = v_alliance.model_dump(exclude_unset=True)
     _check_alliance_type(data.get("type"))
     if data.get("title") is None:
@@ -209,6 +210,7 @@ def update_alliance(db: Session, user: schemas.Users, ID: int, v_alliance: schem
     db.add(db_alliance)
     db.commit()
     db.refresh(db_alliance)
+    crud_historique.enregistrer(db, user, "alliance", ID, avant, db_alliance)
     return alliance_infos(db, db_alliance)
 
 def delete_alliance(db: Session, user: schemas.Users, ID: int):
@@ -224,6 +226,7 @@ def delete_alliance(db: Session, user: schemas.Users, ID: int):
         db.add(db_belligerant)
     crud_nettoyage.supprimer_liens_livres(db, "alliance", ID)
     crud_nettoyage.supprimer_scrutins(db, "alliance", ID)
+    crud_nettoyage.supprimer_historique(db, "alliance", ID)
     db.delete(db_alliance)
     db.commit()
     return {"resultat": "Alliance dissoute"}

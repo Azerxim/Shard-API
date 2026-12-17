@@ -29,7 +29,7 @@ from .crud import (
     get_ville_by_id,
 )
 from .crud_conflits import is_moderateur
-from . import crud_nettoyage, fichiers, messages_journaux, salons_lecture
+from . import crud_historique, crud_nettoyage, fichiers, messages_journaux, salons_lecture
 
 STATUTS = ("vivant", "mort", "disparu")
 SKIN_SOURCES = ("aucun", "minecraft", "lien", "fichier")
@@ -199,6 +199,27 @@ def personnages_of_residence(db: Session, residence: str, ID: int):
     column = getattr(models.Personnages, f"{residence}_id")
     return _sorted_infos(db, db.exec(select(models.Personnages).where(column == ID)).all())
 
+def personnalites(db: Session, residence: str, ID: int):
+    # Habitants célèbres d'un lieu : ceux qui tiennent un poste de gouvernement (le représentant d'abord), dirigent une
+    # maison noble ou portent un grade. Chacun avec ses distinctions : [{ type: poste|maison|grade, title, lien }]
+    from . import crud_elections  # import local : crud_elections importe ce module
+    rangs = []
+    for infos in personnages_of_residence(db, residence, ID):
+        personnage = infos["personnage"]
+        distinctions, rang = [], 9
+        for poste in crud_elections.postes_du_personnage(db, personnage["id"]):
+            distinctions.append({"type": "poste", "title": f"{poste['title']} ({poste['lieu']['title']})", "lien": poste["lieu"]["lien"], "is_representant": poste["is_representant"]})
+            rang = min(rang, 0 if poste["is_representant"] else 1)
+        for maison in db.exec(select(models.Maisons).where(models.Maisons.chef_id == personnage["id"])).all():
+            distinctions.append({"type": "maison", "title": f"Chef de la maison {maison.title}", "lien": f"/maison/{maison.id}"})
+            rang = min(rang, 2)
+        if personnage.get("grade"):
+            distinctions.append({"type": "grade", "title": personnage["grade"], "lien": None})
+            rang = min(rang, 3)
+        if distinctions:
+            rangs.append((rang, personnage["status"] != "vivant", personnage["name"].lower(), {**infos, "distinctions": distinctions}))
+    return [infos for *_cle, infos in sorted(rangs, key=lambda item: item[:3])]
+
 def residents_count(db: Session, residence: str):
     # { id du lieu: nombre d'habitants } pour la carte
     if residence not in RESIDENCES:
@@ -335,6 +356,12 @@ def _save(db: Session, personnage: models.Personnages, a_supprimer: list | None 
         fichiers.supprimer(DOSSIER, nom)
     return personnage_infos(db, personnage)
 
+def _save_historique(db: Session, auteur: schemas.Users, personnage: models.Personnages, avant: dict, *args, **kwargs):
+    # _save puis inscription des champs changés dans l'historique de la fiche (crud_historique)
+    infos = _save(db, personnage, *args, **kwargs)
+    crud_historique.enregistrer(db, auteur, "personnage", personnage.id, avant, personnage)
+    return infos
+
 def create_personnage(db: Session, user: schemas.Users, body: schemas.PersonnageCreate):
     values = body.model_dump()
     values["status"] = values.get("status") or "vivant"
@@ -343,6 +370,7 @@ def create_personnage(db: Session, user: schemas.Users, body: schemas.Personnage
 def update_personnage(db: Session, user: schemas.Users, ID: int, body: schemas.PersonnageUpdate):
     personnage = _require_personnage(db, ID)
     _require_rights(user, personnage)
+    avant = crud_historique.instantane_fiche("personnage", personnage)
     civilisation_avant = personnage.civilisation_id
     values = body.model_dump(exclude_unset=True)
     # Changer de civilisation (ou de ville) sans préciser la suite efface la ville et le quartier devenus incohérents
@@ -360,7 +388,7 @@ def update_personnage(db: Session, user: schemas.Users, ID: int, body: schemas.P
             continue
         setattr(personnage, key, value)
     personnage.updated_at = dt.datetime.now()
-    return _save(db, personnage, a_supprimer, user=user, civilisation_avant=civilisation_avant)
+    return _save_historique(db, user, personnage, avant, a_supprimer, user=user, civilisation_avant=civilisation_avant)
 
 def delete_personnage(db: Session, user: schemas.Users, ID: int):
     personnage = _require_personnage(db, ID)
@@ -379,23 +407,26 @@ def envoyer_portrait(db: Session, user: schemas.Users, ID: int, contenu: bytes):
     # PNG, JPEG ou WebP de 5 Mo au plus ; remplace le lien et l'image précédente
     personnage = _require_personnage(db, ID)
     _require_rights(user, personnage)
+    avant = crud_historique.instantane_fiche("personnage", personnage)
     ancien = personnage.image_fichier
     personnage.image_fichier = fichiers.enregistrer(DOSSIER, contenu, libelle="Le portrait")
     personnage.image_url = None
     personnage.updated_at = dt.datetime.now()
-    return _save(db, personnage, [ancien] if ancien else [])
+    return _save_historique(db, user, personnage, avant, [ancien] if ancien else [])
 
 def retirer_portrait(db: Session, user: schemas.Users, ID: int):
     personnage = _require_personnage(db, ID)
     _require_rights(user, personnage)
+    avant = crud_historique.instantane_fiche("personnage", personnage)
     ancien = personnage.image_fichier
     personnage.image_fichier = None
-    return _save(db, personnage, [ancien] if ancien else [])
+    return _save_historique(db, user, personnage, avant, [ancien] if ancien else [])
 
 def envoyer_skin(db: Session, user: schemas.Users, ID: int, contenu: bytes):
     # PNG aux dimensions d'un skin Minecraft ; devient la source du skin
     personnage = _require_personnage(db, ID)
     _require_rights(user, personnage)
+    avant = crud_historique.instantane_fiche("personnage", personnage)
     if fichiers.format_image(contenu) == "png" and fichiers.dimensions_png(contenu) not in SKIN_DIMENSIONS:
         largeur, hauteur = fichiers.dimensions_png(contenu) or (0, 0)
         raise HTTPException(status_code=400, detail=f"Un skin Minecraft mesure 64 × 64 pixels (ou 64 × 32) : celui-ci fait {largeur} × {hauteur}")
@@ -403,7 +434,7 @@ def envoyer_skin(db: Session, user: schemas.Users, ID: int, contenu: bytes):
     personnage.skin_fichier = fichiers.enregistrer(DOSSIER, contenu, formats=("png",), max_octets=SKIN_MAX_OCTETS, libelle="Le skin")
     personnage.skin_source = "fichier"
     personnage.updated_at = dt.datetime.now()
-    return _save(db, personnage, [ancien] if ancien else [])
+    return _save_historique(db, user, personnage, avant, [ancien] if ancien else [])
 
 def chemin_fichier(nom: str) -> str:
     return fichiers.chemin(DOSSIER, nom)

@@ -1,5 +1,5 @@
 from typing import Optional, List
-from pydantic import BaseModel, field_validator
+from pydantic import BaseModel, Field, field_validator
 import datetime
 
 ################# Users ########################
@@ -229,10 +229,14 @@ class CivilisationCreate(EmptyDatesAsNone):
 class CivilisationInactivite(BaseModel):
     inactive: bool                          # True : mise en inactif ; False : réactivation
 
+# Longueur maximale de l'introduction d'une ville (texte brut des popups de la carte)
+INTRODUCTION_VILLE_MAX = 500
+
 class Ville(EmptyDatesAsNone):
     id: int
     title: str
     description: str | None = None
+    introduction: str | None = Field(default=None, max_length=INTRODUCTION_VILLE_MAX)
     population: int | None = 0
     founded_date: datetime.datetime | None = None
 
@@ -249,6 +253,7 @@ class Ville(EmptyDatesAsNone):
 class VilleCreate(EmptyDatesAsNone):
     title: str
     description: str | None = None
+    introduction: str | None = Field(default=None, max_length=INTRODUCTION_VILLE_MAX)
     population: int | None = 0
     founded_date: datetime.datetime | None = None
     

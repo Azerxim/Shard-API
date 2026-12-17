@@ -15,7 +15,7 @@ from ..integrations import discord_handler
 
 from ..core import utils
 from ..db import models, schemas
-from . import crud_nettoyage, salons_journaux, categories_livres, messages_journaux
+from . import crud_nettoyage, crud_historique, salons_journaux, categories_livres, messages_journaux
 from ..db.database import get_db
 from topazdevsdk import colors
 
@@ -891,6 +891,7 @@ def get_all_of_civilisation_by_id(db: Session, ID: int):
             "id": ville.id,
             "title": ville.title,
             "description": ville.description,
+            "introduction": ville.introduction,
             "population": ville.population,
             "founded_date": ville.founded_date,
             "dimension_id": ville.dimension_id,
@@ -1014,7 +1015,8 @@ def update_civilisation(db: Session, user: schemas.Users, civilisationID: int, v
     # print(f"Updating civilisation {civilisationID} with values: {v_civilisation}")
 
     _check_civilisation_rights(db, user, civilisationID)
-    
+    avant = crud_historique.instantane_fiche("civilisation", db_civilisation)
+
     if db_civilisation:
         # Mise à jour des informations
         if v_civilisation.title is not None:
@@ -1042,6 +1044,7 @@ def update_civilisation(db: Session, user: schemas.Users, civilisationID: int, v
         db.add(db_civilisation)
         db.commit()
         db.refresh(db_civilisation)
+        crud_historique.enregistrer(db, user, "civilisation", civilisationID, avant, db_civilisation)
         return get_civilisation_by_id(db=db, ID=civilisationID)
     return {"error": 404, "text": "La civilisation n'a pas été trouvée"}
 
@@ -1285,6 +1288,7 @@ def update_gouvernement(db: Session, user: schemas.Users, gouvernementID: int, v
     # Rattacher le gouvernement à une autre civilisation demande aussi des droits sur celle-ci
     if v_gouvernement.civilisation_id is not None and v_gouvernement.civilisation_id != db_gouvernement.civilisation_id:
         _check_civilisation_rights(db, user, v_gouvernement.civilisation_id)
+    avant = crud_historique.instantane(db_gouvernement, crud_historique.CHAMPS_GOUVERNEMENT)
 
     if db_gouvernement:
         # Mise à jour des informations
@@ -1303,6 +1307,8 @@ def update_gouvernement(db: Session, user: schemas.Users, gouvernementID: int, v
         db.add(db_gouvernement)
         db.commit()
         db.refresh(db_gouvernement)
+        crud_historique.enregistrer(db, user, "civilisation", db_gouvernement.civilisation_id, avant, db_gouvernement,
+                                    crud_historique.CHAMPS_GOUVERNEMENT, action="gouvernement")
         return get_gouvernement_by_id(db=db, ID=gouvernementID)
     return {"error": 404, "text": "Le gouvernement n'a pas été trouvé"}
 
@@ -1337,6 +1343,7 @@ def create_ville(db: Session, user: schemas.Users, v_ville: schemas.VilleCreate)
         civilisation_id = v_ville.civilisation_id,
         title = v_ville.title,
         description = v_ville.description,
+        introduction = (v_ville.introduction or "").strip() or None,
         population = v_ville.population,
         dimension_id = v_ville.dimension_id,
         x = v_ville.x,
@@ -1398,6 +1405,7 @@ def update_ville(db: Session, user: schemas.Users, villeID: int, v_ville: schema
         if not get_civilisation_by_id(db, v_ville.civilisation_id):
             raise HTTPException(status_code=404, detail="La civilisation n'existe pas")
         _check_civilisation_rights(db, user, v_ville.civilisation_id)
+    avant = crud_historique.instantane_fiche("ville", db_ville)
 
     if db_ville:
         # Mise à jour des informations
@@ -1407,6 +1415,9 @@ def update_ville(db: Session, user: schemas.Users, villeID: int, v_ville: schema
             db_ville.title = v_ville.title
         if v_ville.description is not None:
             db_ville.description = v_ville.description
+        # Introduction vidée : la carte reprend un extrait de la description
+        if v_ville.introduction is not None:
+            db_ville.introduction = v_ville.introduction.strip() or None
         # Population mesurée par le relevé de la sauvegarde : seul un administrateur la corrige directement
         # (les autres passent par un ajustement validé, voir crud_population)
         if v_ville.population is not None and user.is_admin:
@@ -1427,6 +1438,7 @@ def update_ville(db: Session, user: schemas.Users, villeID: int, v_ville: schema
         db.add(db_ville)
         db.commit()
         db.refresh(db_ville)
+        crud_historique.enregistrer(db, user, "ville", villeID, avant, db_ville)
         return get_ville_by_id(db=db, ID=villeID)
     return {"error": 404, "text": "La ville n'a pas été trouvée"}
 
@@ -1504,6 +1516,7 @@ def update_quartier(db: Session, user: schemas.Users, quartierID: int, v_quartie
         if not target_ville:
             raise HTTPException(status_code=404, detail="La ville n'existe pas")
         _check_civilisation_rights(db, user, target_ville.civilisation_id)
+    avant = crud_historique.instantane_fiche("quartier", db_quartier)
 
     if db_quartier:
         # Mise à jour des informations
@@ -1528,6 +1541,7 @@ def update_quartier(db: Session, user: schemas.Users, quartierID: int, v_quartie
         db.add(db_quartier)
         db.commit()
         db.refresh(db_quartier)
+        crud_historique.enregistrer(db, user, "quartier", quartierID, avant, db_quartier)
         return get_quartier_by_id(db=db, ID=quartierID)
     return {"error": 404, "text": "Le quartier n'a pas été trouvé"}
 
@@ -1861,6 +1875,7 @@ def update_religion(db: Session, user: schemas.Users, religionID: int, v_religio
 
     # Fondateur ou Admin de la religion, ou administrateur du site
     _check_member_rights(user, db_members)
+    avant = crud_historique.instantane_fiche("religion", db_religion)
 
     if db_religion:
         # Mise à jour des informations
@@ -1879,6 +1894,7 @@ def update_religion(db: Session, user: schemas.Users, religionID: int, v_religio
         db.add(db_religion)
         db.commit()
         db.refresh(db_religion)
+        crud_historique.enregistrer(db, user, "religion", religionID, avant, db_religion)
         return get_religion_by_id(db=db, ID=religionID)
     return {"error": 404, "text": "La religion n'a pas été trouvée"}
 
@@ -2208,6 +2224,7 @@ def update_commerce(db: Session, user: schemas.Users, commerceID: int, v_commerc
     if not db_commerce:
         raise HTTPException(status_code=404, detail="Le commerce n'existe pas")
     _check_commerce_rights(db, user, db_commerce)
+    avant = crud_historique.instantane_fiche("commerce", db_commerce)
 
     data = v_commerce.model_dump(exclude_unset=True)
     is_dirigeant = data.pop("is_commerce_dirigeant", None)
@@ -2229,6 +2246,7 @@ def update_commerce(db: Session, user: schemas.Users, commerceID: int, v_commerc
     db.add(db_commerce)
     db.commit()
     db.refresh(db_commerce)
+    crud_historique.enregistrer(db, user, "commerce", commerceID, avant, db_commerce)
     return db_commerce
 
 def delete_commerce(db: Session, user: schemas.Users, commerceID: int):
@@ -2248,6 +2266,7 @@ def delete_commerce(db: Session, user: schemas.Users, commerceID: int):
         crud_catalogue.supprimer_articles_magasin(db, db_magasin.id)
         db.delete(db_magasin)
     crud_nettoyage.supprimer_liens_livres(db, "commerce", commerceID)
+    crud_nettoyage.supprimer_historique(db, "commerce", commerceID)
     for db_member in get_members_of_commerce(db, commerceID):
         db.delete(db_member)
     db.delete(db_commerce)
@@ -2533,6 +2552,7 @@ def create_cartographie(db: Session, user: schemas.Users, v_cartographie: schema
     db.add(db_cartographie)
     db.commit()
     db.refresh(db_cartographie)
+    crud_historique.noter_trace(db, user, db_cartographie.type, db_cartographie.type_id, db_cartographie.id, None, db_cartographie)
     return db_cartographie
 
 def delete_cartographie(db: Session, user: schemas.Users, cartographieID: int):
@@ -2549,8 +2569,10 @@ def delete_cartographie(db: Session, user: schemas.Users, cartographieID: int):
     if db_cartographie.type == "guerre":
         # Champ de bataille effacé : ses troupes sont en mouvement (voir crud_troupes)
         crud_nettoyage.liberer_zone(db, db_cartographie.id)
+    avant = crud_historique.copie_trace(db_cartographie)
     db.delete(db_cartographie)
     db.commit()
+    crud_historique.noter_trace(db, user, avant.type, avant.type_id, avant.id, avant, None)
     return True
 
 def delete_cartographies_by_types(db: Session, type: str, id: int):
@@ -2576,6 +2598,7 @@ def update_cartographie(db: Session, user: schemas.Users, cartographieID: int, v
     check_cartographie_text_size(v_cartographie.text_size, v_cartographie.text_zoom)
     if v_cartographie.dimension_id is not None and not get_dimension_by_id(db, v_cartographie.dimension_id):
         raise HTTPException(status_code=404, detail="La dimension n'existe pas")
+    avant = crud_historique.copie_trace(db_cartographie)
 
     for field, value in v_cartographie.model_dump(exclude_unset=True).items():
         if field == "color" and value == "":
@@ -2586,5 +2609,11 @@ def update_cartographie(db: Session, user: schemas.Users, cartographieID: int, v
     db.add(db_cartographie)
     db.commit()
     db.refresh(db_cartographie)
+    if (avant.type, avant.type_id) != (db_cartographie.type, db_cartographie.type_id):
+        # Zone passée à une autre fiche : retirée de l'une, ajoutée à l'autre
+        crud_historique.noter_trace(db, user, avant.type, avant.type_id, avant.id, avant, None)
+        crud_historique.noter_trace(db, user, db_cartographie.type, db_cartographie.type_id, db_cartographie.id, None, db_cartographie)
+    else:
+        crud_historique.noter_trace(db, user, db_cartographie.type, db_cartographie.type_id, db_cartographie.id, avant, db_cartographie)
     return db_cartographie
 #endregion

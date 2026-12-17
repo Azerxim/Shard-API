@@ -9,7 +9,7 @@ from fastapi import HTTPException
 from sqlmodel import Session
 
 from ..db import schemas
-from . import crud_livres
+from . import crud_historique, crud_livres
 
 ENTITES = ("civilisation", "commerce", "religion", "alliance", "personnage")
 TAILLE_MAX = 50000  # caractères
@@ -34,8 +34,10 @@ def modifier(db: Session, user: schemas.Users, entity_type: str, entity_id: int,
     texte = (body.description_longue or "").strip()
     if len(texte) > TAILLE_MAX:
         raise HTTPException(status_code=400, detail=f"La description longue est limitée à {TAILLE_MAX} caractères")
+    avant = crud_historique.instantane(entite, {"description_longue": "Description"})
     entite.description_longue = texte or None
     db.add(entite)
     db.commit()
     db.refresh(entite)
+    crud_historique.enregistrer(db, user, entity_type, entite.id, avant, entite, {"description_longue": "Description"})
     return {"type": entity_type, "id": entite.id, "description_longue": entite.description_longue}

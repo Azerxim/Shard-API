@@ -187,7 +187,11 @@ class Civilisations(SQLModel, table=True):
 class Villes(SQLModel, table=True):
     id: int | None = Field(default=None, primary_key=True)
     title: str
+    # Description en Markdown, modifiée sur la fiche (ShardUI-2, éditeur Markdown)
     description: str | None = Field(default=None)
+    # Introduction : quelques phrases en texte brut, saisies dans la modale de la ville et affichées dans les popups de
+    # la carte (Shard-Maps) à la place de la description
+    introduction: str | None = Field(default=None)
 
     population: int | None = Field(default=None)
     founded_date: dt.date | None = Field(default=None)
@@ -938,6 +942,20 @@ class ScrutinBulletins(SQLModel, table=True):
     votant_id: int
     votant_title: str                                  # personnage, ville ou civilisation, et qui l'a représentée
 
+
+############### Historique ####################
+
+class HistoriqueModifications(SQLModel, table=True):
+    # Modification d'une fiche (civilisation, ville, quartier, religion, commerce, alliance, personnage) : qui, quand,
+    # et chaque champ changé avec sa valeur avant et après, en texte lisible (voir services/crud_historique.py)
+    id: int | None = Field(default=None, primary_key=True)
+    entity_type: str = Field(index=True)
+    entity_id: int = Field(index=True)
+    user_id: int | None = Field(default=None, foreign_key="users.id")
+    user_name: str | None = Field(default=None)        # nom de l'auteur au moment de la modification
+    action: str = Field(default="modification")        # modification, frontieres, gouvernement, description
+    champs: str = Field(default="[]")                  # JSON : [{ champ, label, avant, apres, format }]
+    created_at: dt.datetime = Field(default_factory=dt.datetime.now, index=True)
 
 ############### Templates ####################
 

@@ -38,6 +38,11 @@ def read_personnages_of_residence(Residence: str, ID: int, db: Session = Depends
     # Residence : civilisation, ville ou quartier
     return _json(crud_personnages.personnages_of_residence(db, Residence, ID))
 
+@router.get("/celebres/{Residence}/{ID}")
+def read_personnalites(Residence: str, ID: int, db: Session = Depends(get_db)):
+    # Habitants célèbres d'une civilisation, d'une ville ou d'un quartier : postes, chefs de maison, grades
+    return _json(crud_personnages.personnalites(db, Residence, ID))
+
 @router.get("/habitants/{Residence}")
 def read_residents_count(Residence: str, db: Session = Depends(get_db)):
     # { id du lieu: nombre de personnages résidents } (carte)
