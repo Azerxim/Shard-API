@@ -6,11 +6,18 @@ from fastapi.responses import JSONResponse, HTMLResponse, RedirectResponse, File
 from sqlmodel import Session
 
 from ..db import schemas
-from ..services import crud, crud_livres, salons_journaux, categories_livres, salons_lecture, messages_journaux, coauteurs, recherche_livres
+from ..services import crud, crud_livres, salons_journaux, categories_livres, salons_lecture, messages_journaux, coauteurs, recherche_livres, acces_ecrits, citations_chroniques, fil_du_monde
 from ..db.database import get_db
 
 # Créer un routeur pour les routes utilisateur
 router = APIRouter(prefix="/api/bibliotheque")
+
+# Demandeur facultatif : les écrits privés, réservés ou à paraître ne sont servis qu'à qui peut les lire
+# (services/acces_ecrits.py)
+Visiteur = Annotated[schemas.Users | None, Depends(crud.secu_get_current_user_optional)]
+
+def _lecteur(db, user):
+    return acces_ecrits.Lecteur(db, user)
 
 # -----------------------------------------------
 #region Journaux
@@ -56,13 +63,14 @@ def read_categories_journaux():
     return JSONResponse(content=jsonable_encoder(salons_journaux.CATEGORIES))
 
 @router.get("/journaux/list", tags=["Journaux"])
-def read_journaux(skip: int = 0, limit: int = 100, db: Session = Depends(get_db)):
+def read_journaux(visiteur: Visiteur, skip: int = 0, limit: int = 100, db: Session = Depends(get_db)):
     journals = crud.get_journaux(db=db, skip=skip, limit=limit)
-    return JSONResponse(content=jsonable_encoder(journals))
+    return JSONResponse(content=jsonable_encoder(_lecteur(db, visiteur).filtrer("journal", journals)))
 
 @router.get("/journaux/read/{JournalID}", tags=["Journaux"])
-def read_journal(JournalID: int, db: Session = Depends(get_db)):
+def read_journal(JournalID: int, visiteur: Visiteur, db: Session = Depends(get_db)):
     journal = crud.get_journal(db=db, ID=JournalID)
+    journal = _lecteur(db, visiteur).avec_acces("journal", journal) if journal else None
     if journal is None:
         func = {'code': 404, 'journal': journal}
     else:
@@ -70,12 +78,15 @@ def read_journal(JournalID: int, db: Session = Depends(get_db)):
     return JSONResponse(content=jsonable_encoder(func))
 
 @router.get("/journaux/user/{UserID}/list", tags=["Journaux"])
-def read_journaux_by_user(UserID: int, skip: int = 0, limit: int = 100, db: Session = Depends(get_db)):
+def read_journaux_by_user(UserID: int, visiteur: Visiteur, skip: int = 0, limit: int = 100, db: Session = Depends(get_db)):
     journals = crud.get_journaux_by_user(db=db, userID=UserID, skip=skip, limit=limit)
-    return JSONResponse(content=jsonable_encoder(journals))
+    return JSONResponse(content=jsonable_encoder(_lecteur(db, visiteur).filtrer("journal", journals)))
 
 @router.get("/journaux/contents/{JournalID}", tags=["Journaux"])
-def read_journal_contents(JournalID: int, skip: int = 0, limit: int = 100, rafraichir: bool = False, db: Session = Depends(get_db)):
+def read_journal_contents(JournalID: int, visiteur: Visiteur, skip: int = 0, limit: int = 100, rafraichir: bool = False, db: Session = Depends(get_db)):
+    journal = crud.get_journal(db=db, ID=JournalID)
+    if journal and not _lecteur(db, visiteur).peut_lire("journal", journal):
+        return JSONResponse(content=jsonable_encoder({'code': 404, 'content': {'error': 404, 'message': "Ce journal n'existe pas ou ne vous est pas ouvert"}}))
     # Par pages, du plus récent au plus ancien (« Charger plus » : skip = messages déjà reçus), au plus 500 par page ;
     # messages gardés quelques minutes par l'API, rafraichir=true relit le salon (services/messages_journaux.py)
     content = crud.get_journal_contents(db=db, journalID=JournalID, skip=max(0, skip), limit=min(max(1, limit), 500), rafraichir=rafraichir)
@@ -85,15 +96,31 @@ def read_journal_contents(JournalID: int, skip: int = 0, limit: int = 100, rafra
         func = {'code': 200, 'content': content}
     return JSONResponse(content=jsonable_encoder(func))
 
+@router.get("/fil", tags=["Journaux"])
+def read_fil_du_monde(visiteur: Visiteur, profondeur: int = fil_du_monde.PAS, categorie: str | None = None, civilisation: int | None = None, personnage: int | None = None, db: Session = Depends(get_db)):
+    # Messages de tous les journaux lisibles, du plus récent au plus ancien (services/fil_du_monde.py) :
+    # { messages: [message + journal + personnage?], profondeur, plus_anciens, journaux, indisponibles, choix }
+    return JSONResponse(content=jsonable_encoder(fil_du_monde.fil(db, visiteur, profondeur, categorie or None, civilisation, personnage)))
+
 @router.get("/journaux/liens/{journalID}", tags=["Journaux"])
 def read_liens_journal(journalID: int, db: Session = Depends(get_db)):
     # Civilisations, religions, commerces, alliances et personnages liés au journal : [{ id, journal_id, entite: { type, id, title, … } }]
     return JSONResponse(content=jsonable_encoder(crud_livres.liens_de(db, "journal", journalID)))
 
 @router.get("/journaux/entite/{EntityType}/{EntityID}/list", tags=["Journaux"])
-def read_journaux_of_entite(EntityType: str, EntityID: int, db: Session = Depends(get_db)):
+def read_journaux_of_entite(EntityType: str, EntityID: int, visiteur: Visiteur, db: Session = Depends(get_db)):
     # EntityType : civilisation, religion, commerce, alliance, guerre ou personnage ; [{ lien_id, journal }]
-    return JSONResponse(content=jsonable_encoder(crud_livres.ecrits_de_entite(db, "journal", EntityType, EntityID)))
+    return JSONResponse(content=jsonable_encoder(_ecrits_lisibles(db, visiteur, "journal", crud_livres.ecrits_de_entite(db, "journal", EntityType, EntityID))))
+
+def _ecrits_lisibles(db, visiteur, support, resultats):
+    # [{ lien_id, <support> }] : les écrits que le visiteur peut lire, avec leur « acces »
+    lecteur = _lecteur(db, visiteur)
+    lisibles = []
+    for resultat in resultats:
+        ecrit = lecteur.avec_acces(support, resultat[support])
+        if ecrit:
+            lisibles.append({**resultat, support: ecrit})
+    return lisibles
 
 @router.post("/journaux/liens", tags=["Journaux"])
 def create_lien_journal(current_user: Annotated[schemas.Users, Depends(crud.secu_get_current_active_user)], lien: schemas.JournalLienCreate, db: Session = Depends(get_db)):
@@ -173,13 +200,14 @@ def delete_livre(current_user: Annotated[schemas.Users, Depends(crud.secu_get_cu
     return JSONResponse(content=jsonable_encoder({'code': 200, 'text': f"Le livre a été supprimé"}))
 
 @router.get("/livres/list", tags=["Livres"])
-def read_livres(skip: int = 0, limit: int = 100, db: Session = Depends(get_db)):
+def read_livres(visiteur: Visiteur, skip: int = 0, limit: int = 100, db: Session = Depends(get_db)):
     livres = crud.get_livres(db=db, skip=skip, limit=limit)
-    return JSONResponse(content=jsonable_encoder(livres))
+    return JSONResponse(content=jsonable_encoder(_lecteur(db, visiteur).filtrer("livre", livres)))
 
 @router.get("/livres/read/{livreID}", tags=["Livres"])
-def read_livre(livreID: int, db: Session = Depends(get_db)):
+def read_livre(livreID: int, visiteur: Visiteur, db: Session = Depends(get_db)):
     livre = crud.get_livre(db=db, ID=livreID)
+    livre = _lecteur(db, visiteur).avec_acces("livre", livre) if livre else None
     if livre is None:
         func = {'code': 404, 'livre': livre}
     else:
@@ -187,19 +215,26 @@ def read_livre(livreID: int, db: Session = Depends(get_db)):
     return JSONResponse(content=jsonable_encoder(func))
 
 @router.get("/livres/user/{userID}/list", tags=["Livres"])
-def read_livres_by_user(userID: int, skip: int = 0, limit: int = 100, db: Session = Depends(get_db)):
+def read_livres_by_user(userID: int, visiteur: Visiteur, skip: int = 0, limit: int = 100, db: Session = Depends(get_db)):
     livres = crud.get_livres_by_user(db=db, userID=userID, skip=skip, limit=limit)
-    return JSONResponse(content=jsonable_encoder(livres))
+    return JSONResponse(content=jsonable_encoder(_lecteur(db, visiteur).filtrer("livre", livres)))
 
 @router.get("/livres/civilisation/{civilisationID}/list", tags=["Livres"])
-def read_livres_by_civilisation(civilisationID: int, skip: int = 0, limit: int = 100, db: Session = Depends(get_db)):
+def read_livres_by_civilisation(civilisationID: int, visiteur: Visiteur, skip: int = 0, limit: int = 100, db: Session = Depends(get_db)):
     livres = crud.get_livres_by_civilisation(db=db, civilisationID=civilisationID, skip=skip, limit=limit)
-    return JSONResponse(content=jsonable_encoder(livres))
+    return JSONResponse(content=jsonable_encoder(_lecteur(db, visiteur).filtrer("livre", livres)))
 
 @router.get("/liens/list", tags=["Livres", "Journaux"])
-def read_tous_les_liens(db: Session = Depends(get_db)):
-    # Tous les liens des livres et des journaux (recherche de la bibliothèque) : [{ support, ecrit_id, entite }]
-    return JSONResponse(content=jsonable_encoder(crud_livres.tous_les_liens(db)))
+def read_tous_les_liens(visiteur: Visiteur, db: Session = Depends(get_db)):
+    # Tous les liens des livres et des journaux lisibles par le visiteur (recherche de la bibliothèque) : [{ support, ecrit_id, entite }]
+    lecteur = _lecteur(db, visiteur)
+    getters = {"livre": crud.get_livre, "journal": crud.get_journal}
+    lisibles = {}
+    def lisible(support, ecrit_id):
+        if (support, ecrit_id) not in lisibles:
+            lisibles[(support, ecrit_id)] = lecteur.peut_lire(support, getters[support](db, ecrit_id))
+        return lisibles[(support, ecrit_id)]
+    return JSONResponse(content=jsonable_encoder([lien for lien in crud_livres.tous_les_liens(db) if lisible(lien["support"], lien["ecrit_id"])]))
 
 @router.get("/livres/liens/{livreID}", tags=["Livres"])
 def read_liens_livre(livreID: int, db: Session = Depends(get_db)):
@@ -207,9 +242,9 @@ def read_liens_livre(livreID: int, db: Session = Depends(get_db)):
     return JSONResponse(content=jsonable_encoder(crud_livres.liens_du_livre(db, livreID)))
 
 @router.get("/livres/entite/{EntityType}/{EntityID}/list", tags=["Livres"])
-def read_livres_of_entite(EntityType: str, EntityID: int, db: Session = Depends(get_db)):
+def read_livres_of_entite(EntityType: str, EntityID: int, visiteur: Visiteur, db: Session = Depends(get_db)):
     # EntityType : civilisation, religion, commerce, alliance, guerre ou personnage ; [{ lien_id, livre }]
-    return JSONResponse(content=jsonable_encoder(crud_livres.livres_de_entite(db, EntityType, EntityID)))
+    return JSONResponse(content=jsonable_encoder(_ecrits_lisibles(db, visiteur, "livre", crud_livres.livres_de_entite(db, EntityType, EntityID))))
 
 @router.post("/livres/liens", tags=["Livres"])
 def create_lien_livre(current_user: Annotated[schemas.Users, Depends(crud.secu_get_current_active_user)], lien: schemas.LivreLienCreate, db: Session = Depends(get_db)):
@@ -246,9 +281,10 @@ def delete_livre_contenu(current_user: Annotated[schemas.Users, Depends(crud.sec
     return JSONResponse(content=jsonable_encoder({'code': 200, 'text': f"Le contenu a été supprimé"}))
 
 @router.get("/livres/contents/read/{livreID}", tags=["Livres"])
-def read_livre_contenus(livreID: int, db: Session = Depends(get_db)):
+def read_livre_contenus(livreID: int, visiteur: Visiteur, db: Session = Depends(get_db)):
     livre = crud.get_livre(db=db, ID=livreID)
-    contenus = crud.get_livre_contenus(db=db, livreID=livreID)
+    livre = _lecteur(db, visiteur).avec_acces("livre", livre) if livre else None
+    contenus = crud.get_livre_contenus(db=db, livreID=livreID) if livre else []
     if livre is None:
         func = {'code': 404, 'livre': livre, 'contents': contenus}
     else:
@@ -268,13 +304,36 @@ def rechercher_dans_les_livres(q: str, current_user: Annotated[schemas.Users | N
     return JSONResponse(content=jsonable_encoder(recherche_livres.rechercher(db, q[:200], current_user)))
 
 @router.get("/livres/content/read/{contenuID}", tags=["Livres"])
-def read_livre_contenu(contenuID: int, db: Session = Depends(get_db)):
+def read_livre_contenu(contenuID: int, visiteur: Visiteur, db: Session = Depends(get_db)):
     contenu = crud.get_livre_contenu(db=db, ID=contenuID)
+    if contenu is not None and not _lecteur(db, visiteur).peut_lire("livre", crud.get_livre(db=db, ID=contenu.livre_id)):
+        contenu = None
     if contenu is None:
         func = {'code': 404, 'content': contenu}
     else:
         func = {'code': 200, 'content': contenu}
     return JSONResponse(content=jsonable_encoder(func))
+
+#endregion
+# -----------------------------------------------
+#region Citations des chroniques
+# Passages de livres et messages de journaux cités par les faits marquants (services/citations_chroniques.py)
+
+@router.get("/citations/{support}/{ecritID}", tags=["Livres", "Journaux"])
+def read_citations(support: str, ecritID: int, visiteur: Visiteur, db: Session = Depends(get_db)):
+    # [{ id, support, extrait, message_id, ecrit, chapitre: { id, titre, numero }?, fait: { id, title, date_rp } }]
+    return JSONResponse(content=jsonable_encoder(citations_chroniques.citations_de_ecrit(db, support, ecritID, visiteur)))
+
+@router.post("/citations", tags=["Livres", "Journaux"])
+def create_citation(current_user: Annotated[schemas.Users, Depends(crud.secu_get_current_active_user)], body: schemas.ChroniqueCitation, db: Session = Depends(get_db)):
+    # Modérateurs RP : citer l'écrit dans un fait existant (fait_id) ou dans un nouveau fait (fait)
+    citation = citations_chroniques.citer(db, current_user, body)
+    return JSONResponse(content=jsonable_encoder({'code': 200, 'text': "Le passage est cité dans les chroniques", 'citation': citation}))
+
+@router.delete("/citations/{citationID}", tags=["Livres", "Journaux"])
+def delete_citation(current_user: Annotated[schemas.Users, Depends(crud.secu_get_current_active_user)], citationID: int, db: Session = Depends(get_db)):
+    citations_chroniques.retirer(db, current_user, citationID)
+    return JSONResponse(content=jsonable_encoder({'code': 200, 'text': "La citation est retirée des chroniques"}))
 
 #endregion
 # -----------------------------------------------

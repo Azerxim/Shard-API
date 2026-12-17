@@ -87,6 +87,8 @@ class Journal(EmptyDatesAsNone):
     created_at: datetime.datetime | None = None
     is_public: bool | None = None
     categorie: str | None = None
+    # public, reserve ou prive (prioritaire sur is_public)
+    visibilite: str | None = None
     # Création seulement : « creer » (nouveau salon, par défaut) ou « lier » (salon existant, identifiant dans uid)
     salon: str | None = None
 
@@ -109,6 +111,9 @@ class Livre(EmptyDatesAsNone):
     created_at: datetime.datetime | None = None
     is_public: bool | None = None
     categorie: str | None = None
+    # public, reserve ou prive (prioritaire sur is_public) ; continu ou chapitres
+    visibilite: str | None = None
+    mode_lecture: str | None = None
 
 class LivreContenu(BaseModel):
     id: int | None = None
@@ -669,6 +674,16 @@ class ChroniqueFait(EmptyStringAsNone):
     title: str
     description: str | None = None
     date_rp: datetime.date                        # date dans le monde : place le fait dans la frise
+
+class ChroniqueCitation(EmptyStringAsNone):
+    # Citer un écrit dans un fait existant (fait_id), ou en inscrire un nouveau (fait : titre, description, date RP)
+    fait_id: int | None = None
+    fait: ChroniqueFait | None = None
+    support: str                                  # livre ou journal
+    ecrit_id: int
+    contenu_id: int | None = None                 # chapitre (livre)
+    message_id: str | None = None                 # message (journal)
+    extrait: str | None = None
 
 ############### Fermes ####################
 

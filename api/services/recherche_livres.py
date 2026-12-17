@@ -3,7 +3,8 @@ Recherche dans le texte des livres (titres et contenu des chapitres, table livre
 
 - Sans accents ni casse : « eglise » trouve « Église ». Plusieurs mots : un chapitre doit les contenir tous.
 - Le Markdown est retiré avant la recherche (liens, emphase, titres), pour que l'extrait se lise comme le texte affiché.
-- Un livre privé n'est cherché que pour son auteur, ses co-auteurs et les administrateurs du site (comme sur le site).
+- Seuls les livres que le demandeur peut lire sont cherchés : privés, réservés et à paraître suivent
+  services/acces_ecrits.py.
 - Réponse : par livre, ses passages (un par chapitre trouvé) avec un extrait et la position des mots dans l'extrait,
   pour les surligner ; le numéro du chapitre suit l'ordre de lecture du livre.
 """
@@ -13,7 +14,7 @@ import unicodedata
 from sqlmodel import Session, select
 
 from ..db import models
-from . import coauteurs
+from . import acces_ecrits
 
 LONGUEUR_MIN = 2
 AVANT, APRES = 70, 150          # caractères d'extrait autour du premier mot trouvé
@@ -83,20 +84,13 @@ def _extrait(texte: str, trouvailles: list[tuple[int, int]]):
     return prefixe + texte[debut:fin] + suffixe, [list(s) for s in surlignes]
 
 
-def _visible(db: Session, livre: models.Livres, user) -> bool:
-    if livre.is_public is not False:
-        return True
-    if not user:
-        return False
-    return bool(user.is_admin or livre.user_id == user.id or coauteurs.est_coauteur(db, "livre", livre.id, user.id))
-
-
 def rechercher(db: Session, q: str, user=None):
     mots = mots_recherches(q)
     if not mots or sum(len(m) for m in mots) < LONGUEUR_MIN:
         return {"q": q, "mots": mots, "livres": [], "total": 0}
 
-    livres = {livre.id: livre for livre in db.exec(select(models.Livres)).all() if _visible(db, livre, user)}
+    lecteur = acces_ecrits.Lecteur(db, user)
+    livres = {livre.id: livre for livre in db.exec(select(models.Livres)).all() if lecteur.peut_lire("livre", livre)}
     contenus = db.exec(
         select(models.LivresContenus).where(models.LivresContenus.livre_id.in_(list(livres) or [0]))
         .order_by(models.LivresContenus.livre_id, models.LivresContenus.ordre, models.LivresContenus.id)
@@ -137,6 +131,7 @@ def rechercher(db: Session, q: str, user=None):
             "livre": {
                 "id": livre.id, "title": livre.title, "author": livre.author, "categorie": livre.categorie,
                 "cover_color": livre.cover_color, "cover_icon": livre.cover_icon, "is_public": livre.is_public,
+                "visibilite": acces_ecrits.visibilite_de(livre), "mode_lecture": livre.mode_lecture or "continu",
             },
             "occurrences": sum(p["occurrences"] for p in passages),
             "nombre_passages": len(passages),

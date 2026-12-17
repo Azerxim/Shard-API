@@ -447,6 +447,7 @@ Les réponses n'ont pas toutes le même format : selon les routes, le statut est
 | GET | `/journaux/read/{JournalID}` | — | Détail |
 | GET | `/journaux/user/{UserID}/list` | — | Journaux d'un utilisateur |
 | GET | `/journaux/contents/{JournalID}` | — | Messages du salon Discord par pages, du plus récent au plus ancien (`skip`, `limit` : 100 par défaut, 500 au plus) : `messages`, `plus_anciens`, `complet`, `lu_le` (secondes depuis la lecture sur Discord), `en_cache`. Gardés 5 minutes en mémoire (`services/messages_journaux.py`) ; `rafraichir=true` relit le salon (au plus toutes les 10 s, `SHARD_JOURNAL_RAFRAICHIR_SECONDES`) |
+| GET | `/fil` | — (U facultatif) | Le fil du monde (`services/fil_du_monde.py`) : messages des journaux lisibles, du plus récent au plus ancien, lus dans le cache des journaux. `profondeur` (25 par défaut, 500 au plus : messages lus par journal), filtres `categorie`, `civilisation` (liée au journal), `personnage` (signataire). `{ messages: [message + journal { id, title, categorie, cover_icon, cover_color } + personnage?], profondeur, plus_anciens, journaux, indisponibles, choix: { categories, civilisations, personnages } }` ; le fil s'arrête au plus récent des plus anciens messages lus des journaux qui en ont encore |
 | GET | `/salons/list` | — | Salons du serveur lus par la bibliothèque (`services/salons_lecture.py`) : `[{ cle, label, description, forum, disponible }]` ; `cle` : `taverne`, `rumeurs`, `diplomatie` (forum) |
 | GET | `/salons/{cle}/contents` | — | Messages d'un salon textuel, comme `/journaux/contents` (`skip`, `limit`, `rafraichir`) ; 404 si le salon n'est pas relié |
 | GET | `/salons/{cle}/fils` | — | Forum : ses fils ouverts et archivés `{ id, name, created_at, last_message_id, message_count, archived, locked, tags }`, du plus récemment actif au plus ancien ; gardés 5 minutes, `rafraichir=true` relit le forum |
@@ -472,12 +473,27 @@ Les réponses n'ont pas toutes le même format : selon les routes, le statut est
 | GET | `/coauteurs/{support}/{ecritID}` | — | Co-auteurs d'un livre ou d'un journal (`support` : `livre`, `journal`) : `[{ id, user_id, username, full_name, image_url }]` |
 | POST | `/coauteurs` | Auteur de l'écrit ou A | `{ support, ecrit_id, username }` : ajoute le compte (actif) comme co-auteur, sans accord préalable ; notification `coauteur` |
 | DELETE | `/coauteurs/{coauteurID}` | Auteur de l'écrit, A ou le co-auteur lui-même | Retire le co-auteur |
+| GET | `/citations/{support}/{ecritID}` | — (U facultatif) | Faits des chroniques qui citent l'écrit : `[{ id, support, extrait, message_id, ecrit: { id, title, author, categorie, mode_lecture }, chapitre: { id, titre, numero }?, fait: { id, title, date_rp } }]` |
+| POST | `/citations` | Modérateur RP | `{ support, ecrit_id, contenu_id? (livre), message_id? (journal), extrait? (1500 car.), fait_id \| fait: { title, date_rp, description } }` : cite l'écrit dans un fait existant ou dans un nouveau fait |
+| DELETE | `/citations/{citationID}` | Modérateur RP | Retire la citation (le fait et l'écrit restent) |
 
 Règle livre : son auteur, un co-auteur, le Fondateur ou un Admin de l'une des civilisations liées, ou un administrateur.
 Les autres liens (religion, commerce, alliance, personnage) ne donnent aucun droit sur le livre. Co-auteurs
 (`services/coauteurs.py`, table `ecritscoauteurs`) : ils modifient l'écrit (informations, chapitres, ordre, liens) mais
 ne le suppriment pas et ne choisissent pas les co-auteurs ; ils disparaissent avec l'écrit ou leur compte.
 L'administrateur du site a toujours accès.
+
+Accès en lecture (`services/acces_ecrits.py`, classe `Lecteur`) : toutes les lectures de livres et de journaux (listes,
+détail, contenus, liens, recherche, citations) prennent le visiteur facultatif (jeton) et ne servent que ce qu'il peut
+lire ; un détail illisible répond comme un écrit inexistant (`code: 404`). Champs des écrits :
+- `visibilite` : `public`, `reserve` (membres, de tout rôle, des civilisations et religions liées) ou `prive` ;
+  `is_public` reste tenu à jour (faux seulement pour `prive`), et un client qui n'envoie que `is_public` est compris.
+- `published_date` d'un livre : date RP ; tant que la date RP du jour (`temporalite.date_rp_du_jour`) ne l'a pas atteinte,
+  le livre n'est servi qu'à ceux qui le gèrent. À sa parution, un livre public entre dans les chroniques (catégorie
+  `ecrits`, comme le premier numéro d'un journal public daté).
+- `mode_lecture` d'un livre : `continu` (par défaut) ou `chapitres`, la lecture proposée par le site.
+- `acces` (réponse seulement) : `{ lisible, gere, visibilite, a_paraitre, parution_rp, reserve_a: [{ type, id, title }] }`.
+Ceux qui gèrent un écrit (règle livre ; auteur, co-auteur ou A pour un journal) le lisent toujours.
 
 | GET | `/livres/contents/read/{livreID}` | — | `{ livre, contents }` |
 | GET | `/livres/content/read/{contenuID}` | — | Un contenu |
@@ -779,10 +795,10 @@ ville supprimée est simplement détachée.
 
 | Méthode | Chemin | Droits | Description |
 | --- | --- | --- | --- |
-| GET | `/list` | — | Frise par date RP, la plus récente d'abord (sans date RP, une entrée n'y figure pas) : `[{ id, categorie, date, date_rp, title, description, lien, fait_id? }]` |
+| GET | `/list` | — | Frise par date RP, la plus récente d'abord (sans date RP, une entrée n'y figure pas) : `[{ id, categorie, date, date_rp, title, description, lien, fait_id?, citations? }]` ; `categorie` : fondations, diplomatie, guerres, lignées, élections, écrits ou faits ; `citations` d'un fait : passages cités que le visiteur (jeton facultatif) peut lire, comme `/bibliotheque/citations` |
 | POST | `/faits` | Modérateur RP | `{ title, date_rp, description? }` |
 | PUT | `/faits/{FaitID}` | Modérateur RP | Mêmes champs |
-| DELETE | `/faits/{FaitID}` | Modérateur RP | Retire le fait |
+| DELETE | `/faits/{FaitID}` | Modérateur RP | Retire le fait et ses citations |
 
 ### Population — `/api/population`
 

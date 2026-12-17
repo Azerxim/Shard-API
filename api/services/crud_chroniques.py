@@ -3,7 +3,9 @@ Chroniques de Tetrago : frise de l'histoire du monde, remplie toute seule à par
 
 - Fondations des civilisations, villes, religions et commerces publics ; alliances conclues ; débuts et fins des
   guerres validées, batailles, sièges et traités de leur chronologie ; lignées : fondation des maisons nobles,
-  naissances et morts de leurs membres, mariages (crud_lignees) ; élections closes sur un élu (crud_elections).
+  naissances et morts de leurs membres, mariages (crud_lignees) ; élections closes sur un élu (crud_elections) ;
+  parutions des livres et premiers numéros des journaux publics, à leur date RP de publication (une fois atteinte).
+- Les faits marquants peuvent citer un passage d'un livre ou un message d'un journal (services/citations_chroniques.py).
 - Les modérateurs RP y ajoutent des faits marquants (table chroniquesfaits) : ce que les données ne disent pas.
 - Rien de privé : entités publiques, guerres validées seulement.
 - La frise se lit en dates RP (date de fondation, dates de la guerre, date d'un fait raconté…), la plus récente
@@ -18,7 +20,7 @@ from sqlmodel import Session, select
 from ..db import models, schemas
 from . import crud_conflits, crud_elections, crud_lignees
 
-CATEGORIES = ("fondations", "diplomatie", "guerres", "lignees", "elections", "faits")
+CATEGORIES = ("fondations", "diplomatie", "guerres", "lignees", "elections", "ecrits", "faits")
 TITLE_MAX = 120
 
 
@@ -90,6 +92,21 @@ def _lignees(db: Session):
 def _elections(db: Session):
     return [_entree(e["id"], "elections", e["date"], e["title"], e["lien"], e["description"], e["date_rp"]) for e in crud_elections.entrees_chroniques(db)]
 
+def _ecrits(db: Session):
+    # Écrits publics (ni privés ni réservés) dont la date RP de publication est atteinte
+    from . import acces_ecrits, temporalite
+    aujourdhui = temporalite.date_rp_du_jour()
+    entrees = []
+    for livre in db.exec(select(models.Livres)).all():
+        if livre.published_date and livre.published_date <= aujourdhui and acces_ecrits.visibilite_de(livre) == "public":
+            entrees.append(_entree(f"livre-{livre.id}", "ecrits", livre.created_at, f"Parution : {livre.title}", f"/bibliotheque/livre/{livre.id}",
+                                   f"Livre{f' de {livre.author}' if livre.author else ''}", livre.published_date))
+    for journal in db.exec(select(models.Journaux)).all():
+        if journal.published_date and acces_ecrits.visibilite_de(journal) == "public":
+            entrees.append(_entree(f"journal-{journal.id}", "ecrits", journal.created_at, f"Premier numéro : {journal.title}", f"/bibliotheque/journal/{journal.id}",
+                                   f"Journal{f' de {journal.author}' if journal.author else ''}", journal.published_date))
+    return entrees
+
 def _faits(db: Session):
     return [_fait_infos(fait) for fait in db.exec(select(models.ChroniquesFaits)).all()]
 
@@ -102,7 +119,7 @@ def _fait_infos(fait: models.ChroniquesFaits):
 def chroniques(db: Session):
     # Toute la frise, par date RP, la plus récente d'abord (à date égale, la dernière inscrite d'abord) ;
     # sans date RP, une entrée n'y figure pas
-    entrees = _fondations(db) + _alliances(db) + _guerres(db) + _lignees(db) + _elections(db) + _faits(db)
+    entrees = _fondations(db) + _alliances(db) + _guerres(db) + _lignees(db) + _elections(db) + _ecrits(db) + _faits(db)
     return sorted((e for e in entrees if e["date_rp"]), key=lambda e: (e["date_rp"], e["date"], e["id"]), reverse=True)
 
 #endregion
@@ -143,7 +160,10 @@ def update_fait(db: Session, user: schemas.Users, ID: int, body: schemas.Chroniq
     return _fait_infos(fait)
 
 def delete_fait(db: Session, user: schemas.Users, ID: int):
-    db.delete(_require_fait(db, user, ID))
+    from . import citations_chroniques
+    fait = _require_fait(db, user, ID)
+    citations_chroniques.supprimer_du_fait(db, fait.id)
+    db.delete(fait)
     db.commit()
     return True
 

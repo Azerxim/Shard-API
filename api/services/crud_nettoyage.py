@@ -408,6 +408,10 @@ def nettoyer_references_orphelines(db: Session):
             db.delete(contenu)
             counts["livres"] += 1
     ecrits = {"livre": models.Livres, "journal": models.Journaux}
+    for citation in _all(db, models.ChroniquesCitations):
+        if citation.support not in ecrits or not exists(ecrits[citation.support], citation.ecrit_id) or not exists(models.ChroniquesFaits, citation.fait_id):
+            db.delete(citation)
+            counts["livres"] += 1
     for coauteur in _all(db, models.EcritsCoauteurs):
         if coauteur.support not in ecrits or not exists(ecrits[coauteur.support], coauteur.ecrit_id) or not exists(models.Users, coauteur.user_id):
             db.delete(coauteur)

@@ -15,7 +15,7 @@ from ..integrations import discord_handler
 
 from ..core import utils
 from ..db import models, schemas
-from . import crud_nettoyage, crud_historique, salons_journaux, categories_livres, messages_journaux, coauteurs
+from . import crud_nettoyage, crud_historique, salons_journaux, categories_livres, messages_journaux, coauteurs, acces_ecrits
 from ..db.database import get_db
 from topazdevsdk import colors
 
@@ -498,6 +498,8 @@ def create_journal(db: Session, user: schemas.Users, v_journal: schemas.Journal)
         is_public = v_journal.is_public if v_journal.is_public is not None else True,
         created_at = dt.datetime.today()
     )
+    # Visibilité : public, réservé aux membres des civilisations et religions liées, ou privé (services/acces_ecrits.py)
+    acces_ecrits.appliquer_visibilite(db_journal, v_journal.visibilite, v_journal.is_public)
     
     db.add(db_journal)
     db.commit()
@@ -528,6 +530,8 @@ def create_journal_db(db: Session, user: schemas.Users, v_journal: schemas.Journ
         is_public = v_journal.is_public if v_journal.is_public is not None else True,
         created_at = dt.datetime.today()
     )
+    # Visibilité : public, réservé aux membres des civilisations et religions liées, ou privé (services/acces_ecrits.py)
+    acces_ecrits.appliquer_visibilite(db_journal, v_journal.visibilite, v_journal.is_public)
 
     db.add(db_journal)
     db.commit()
@@ -571,6 +575,8 @@ def delete_journal(db: Session, user: schemas.Users, v_journalid: int, supprimer
         # Supprimer le journal de la base de données
         crud_nettoyage.supprimer_liens_journal(db, v_journalid)
         coauteurs.supprimer_de_ecrit(db, "journal", v_journalid)
+        from . import citations_chroniques
+        citations_chroniques.supprimer_de_ecrit(db, "journal", v_journalid)
         db.delete(journal)
         db.commit()
         return {"fonction": "delete_journal", "resultat": "Journal supprimé", "salon": salon}
@@ -608,8 +614,8 @@ async def update_journal(db: Session, user: schemas.Users, journalID: int, v_jou
         db_journal.cover_color = v_journal.cover_color
     if v_journal.published_date is not None:
         db_journal.published_date = v_journal.published_date
-    if v_journal.is_public is not None:
-        db_journal.is_public = v_journal.is_public
+    if v_journal.visibilite is not None or v_journal.is_public is not None:
+        acces_ecrits.appliquer_visibilite(db_journal, v_journal.visibilite, v_journal.is_public)
     if categorie is not None:
         db_journal.categorie = categorie
     db.add(db_journal)
@@ -670,8 +676,10 @@ def create_livre(db: Session, user: schemas.Users, v_livre: schemas.Livre):
         published_date = v_livre.published_date,
         # Comme les journaux : public sauf demande contraire (la valeur était ignorée à la création)
         is_public = v_livre.is_public if v_livre.is_public is not None else True,
+        mode_lecture = acces_ecrits.mode_lecture_valide(v_livre.mode_lecture),
         created_at = dt.datetime.today()
     )
+    acces_ecrits.appliquer_visibilite(db_livre, v_livre.visibilite, v_livre.is_public)
     
     db.add(db_livre)
     db.commit()
@@ -710,6 +718,8 @@ def delete_livre(db: Session, user: schemas.Users, livreID: int):
             db.delete(contenu)
         crud_nettoyage.supprimer_liens_livres(db, "livre", livre.id)
         coauteurs.supprimer_de_ecrit(db, "livre", livre.id)
+        from . import citations_chroniques
+        citations_chroniques.supprimer_de_ecrit(db, "livre", livre.id)
         db.delete(livre)
         db.commit()
         return {"fonction": "delete_livre", "resultat": "Livre supprimé"}
@@ -747,8 +757,10 @@ def update_livre(db: Session, user: schemas.Users, livreID: int, v_livre: schema
             db_livre.link = v_livre.link
         if v_livre.published_date is not None:
             db_livre.published_date = v_livre.published_date
-        if v_livre.is_public is not None:
-            db_livre.is_public = v_livre.is_public
+        if v_livre.visibilite is not None or v_livre.is_public is not None:
+            acces_ecrits.appliquer_visibilite(db_livre, v_livre.visibilite, v_livre.is_public)
+        if v_livre.mode_lecture is not None:
+            db_livre.mode_lecture = acces_ecrits.mode_lecture_valide(v_livre.mode_lecture)
         if v_livre.categorie is not None:
             db_livre.categorie = categories_livres.categorie_valide(v_livre.categorie, user, db_livre.categorie)
         db.add(db_livre)
@@ -818,8 +830,9 @@ def delete_livre_contenu(db: Session, user: schemas.Users, contenuID: int):
     _check_livre_rights(db, user, livre)
 
     try:
-        # Suppression du contenu
-        
+        # Suppression du contenu ; ses citations dans les chroniques restent attachées au livre
+        from . import citations_chroniques
+        citations_chroniques.detacher_chapitre(db, contenu.id)
         db.delete(contenu)
         db.commit()
         return {"fonction": "delete_livre_contenu", "resultat": "Contenu supprimé"}

@@ -72,6 +72,9 @@ class Journaux(SQLModel, table=True):
     # Catégorie (services/salons_journaux.CATEGORIES) ; salon_cree : salon Discord créé par le site (True) ou lié (False)
     categorie: str | None = Field(default=None)
     salon_cree: bool | None = Field(default=None)
+    # public, reserve (membres des civilisations et religions liées) ou prive ; tenu d'accord avec is_public
+    # (services/acces_ecrits.py)
+    visibilite: str | None = Field(default=None)
 
 class Livres(SQLModel, table=True):
     id: int | None = Field(default=None, primary_key=True)
@@ -92,10 +95,15 @@ class Livres(SQLModel, table=True):
     # Civilisations, religions, commerces, alliances, personnages : table livresliens (ancienne colonne civilisation_id
     # reprise par database.migrate_livres_civilisation_to_liens)
 
+    # Date RP de parution : dans l'avenir, le livre n'est lisible que de ceux qui le gèrent (services/acces_ecrits.py)
     published_date: dt.date | None = Field(default=None)
     created_at: dt.datetime = Field(default_factory=dt.datetime.now)
 
     is_public: bool | None = Field(default=None)
+    # public, reserve (membres des civilisations et religions liées) ou prive ; tenu d'accord avec is_public
+    visibilite: str | None = Field(default=None)
+    # Lecture proposée par défaut : continu (tout le livre sur sa fiche) ou chapitres (un chapitre par page)
+    mode_lecture: str | None = Field(default=None)
 
 class LivresContenus(SQLModel, table=True):
     id: int | None = Field(default=None, primary_key=True)
@@ -698,6 +706,19 @@ class ChroniquesFaits(SQLModel, table=True):
     description: str | None = Field(default=None)
     date: dt.date                                  # jour réel de l'inscription (départage deux faits de même date RP)
     date_rp: dt.date | None = Field(default=None)  # date dans le monde, qui place le fait dans la frise
+    created_by: int | None = Field(default=None, foreign_key="users.id")
+    created_at: dt.datetime = Field(default_factory=dt.datetime.now)
+
+class ChroniquesCitations(SQLModel, table=True):
+    # Passage d'un livre (chapitre) ou message d'un journal cité par un fait marquant des chroniques
+    # (services/citations_chroniques.py)
+    id: int | None = Field(default=None, primary_key=True)
+    fait_id: int = Field(foreign_key="chroniquesfaits.id", index=True)
+    support: str                                   # livre ou journal
+    ecrit_id: int = Field(index=True)
+    contenu_id: int | None = Field(default=None)   # chapitre cité (livre)
+    message_id: str | None = Field(default=None)   # message cité (journal, identifiant Discord)
+    extrait: str | None = Field(default=None)      # passage recopié
     created_by: int | None = Field(default=None, foreign_key="users.id")
     created_at: dt.datetime = Field(default_factory=dt.datetime.now)
 
