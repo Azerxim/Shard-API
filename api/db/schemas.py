@@ -115,11 +115,22 @@ class LivreContenu(BaseModel):
     livre_id: int
     chapitre: str | None = None
     sous_chapitre: str | None = None
-    ordre: int = 0
+    # Ignoré à la création (le chapitre va en fin de livre) et à la modification : l'ordre se change par
+    # PUT /bibliotheque/livres/{id}/chapitres/ordre (crud.reordonner_livre_contenus)
+    ordre: int | None = None
     indent: int | None = None
     content: str | None = None
     page_number: int | None = None
     
+class LivreOrdreChapitres(BaseModel):
+    # Identifiants de tous les chapitres du livre, dans le nouvel ordre de lecture
+    ids: list[int]
+
+class CoauteurCreate(BaseModel):
+    support: str                          # livre ou journal
+    ecrit_id: int
+    username: str                         # nom d'utilisateur du site
+
 class LivreLienCreate(BaseModel):
     livre_id: int
     entity_type: str                      # civilisation, religion, commerce, alliance, guerre ou personnage

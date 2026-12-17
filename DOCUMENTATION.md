@@ -440,7 +440,7 @@ Les réponses n'ont pas toutes le même format : selon les routes, le statut est
 | --- | --- | --- | --- |
 | POST | `/journaux/create` | U | Crée le journal ; `salon` : `creer` (nouveau salon Discord, par défaut) ou `lier` (A seulement : salon textuel existant `uid` du serveur, pas déjà lié) ; `categorie` |
 | POST | `/journaux/create/db` | A | Crée le journal en base seulement (salon existant, `uid` fourni, non vérifié) |
-| PUT | `/journaux/update/{JournalID}` | Auteur ou A | Met à jour ; le salon créé par le site suit le titre, la description et la catégorie (un salon lié n'est pas modifié) |
+| PUT | `/journaux/update/{JournalID}` | Auteur, co-auteur ou A | Met à jour ; le salon créé par le site suit le titre, la description et la catégorie (un salon lié n'est pas modifié) |
 | DELETE | `/journaux/delete/{JournalID}` | Auteur ou A | Supprime le journal et ses attributions de messages ; son salon Discord est supprimé, ou seulement délié avec `supprimer_salon=false` (un salon lié n'est jamais supprimé) ; réponse `salon` : `supprime`, `introuvable`, `delie` ou `aucun` |
 | GET | `/journaux/categories` | — | Catégories des journaux `{ clé: libellé }` |
 | GET | `/journaux/list` | — | Liste (`skip`, `limit`) |
@@ -454,7 +454,7 @@ Les réponses n'ont pas toutes le même format : selon les routes, le statut est
 | POST | `/livres/create` | U (F/A de la civilisation si `civilisation_id`) | Crée un livre ; `civilisation_id` crée aussitôt le lien (ignoré à la mise à jour) ; `categorie` (`divers` par défaut, `officiel` réservée aux A) |
 | GET | `/livres/categories` | — | Catégories des livres `{ clé: libellé }` (`services/categories_livres.py`), `officiel` en tête |
 | PUT | `/livres/update/{livreID}` | règle livre | Met à jour |
-| DELETE | `/livres/delete/{livreID}` | règle livre | Supprime, avec ses chapitres et ses liens |
+| DELETE | `/livres/delete/{livreID}` | règle livre, sans les co-auteurs | Supprime, avec ses chapitres, ses liens et ses co-auteurs |
 | GET | `/livres/list` | — | Liste |
 | GET | `/livres/read/{livreID}` | — | Détail |
 | GET | `/livres/user/{userID}/list` | — | Livres d'un utilisateur |
@@ -466,9 +466,17 @@ Les réponses n'ont pas toutes le même format : selon les routes, le statut est
 | POST | `/livres/content/create` | règle livre | Ajoute un contenu |
 | PUT | `/livres/content/update/{contenuID}` | règle livre | Modifie un contenu |
 | DELETE | `/livres/content/delete/{contenuID}` | règle livre | Supprime un contenu |
+| PUT | `/livres/{livreID}/chapitres/ordre` | règle livre | `{ ids }` : tous les chapitres du livre, une fois chacun, dans le nouvel ordre (400 sinon) ; renvoie `{ contents }`. La colonne `ordre` ne change que par cette route (ignorée à la création et par `/livres/content/update`) |
+| GET | `/livres/recherche?q=` | — (U facultatif) | Recherche dans le titre et le texte des chapitres, sans accents ni casse, Markdown retiré ; plusieurs mots : tous dans le même chapitre (`services/recherche_livres.py`). Livres privés : auteur, co-auteurs et A. `{ q, mots, total, livres: [{ livre, occurrences, nombre_passages, passages: [{ contenu_id, numero, chapitre, extrait, surlignes }] }] }` (30 livres, 5 passages par livre au plus ; `surlignes` : positions `[début, fin]` des mots dans l'extrait) |
+| GET | `/coauteurs/list` | — | Tous les co-auteurs `[{ support, ecrit_id, user_id }]` |
+| GET | `/coauteurs/{support}/{ecritID}` | — | Co-auteurs d'un livre ou d'un journal (`support` : `livre`, `journal`) : `[{ id, user_id, username, full_name, image_url }]` |
+| POST | `/coauteurs` | Auteur de l'écrit ou A | `{ support, ecrit_id, username }` : ajoute le compte (actif) comme co-auteur, sans accord préalable ; notification `coauteur` |
+| DELETE | `/coauteurs/{coauteurID}` | Auteur de l'écrit, A ou le co-auteur lui-même | Retire le co-auteur |
 
-Règle livre : son auteur, le Fondateur ou un Admin de l'une des civilisations liées, ou un administrateur. Les autres
-liens (religion, commerce, alliance, personnage) ne donnent aucun droit sur le livre.
+Règle livre : son auteur, un co-auteur, le Fondateur ou un Admin de l'une des civilisations liées, ou un administrateur.
+Les autres liens (religion, commerce, alliance, personnage) ne donnent aucun droit sur le livre. Co-auteurs
+(`services/coauteurs.py`, table `ecritscoauteurs`) : ils modifient l'écrit (informations, chapitres, ordre, liens) mais
+ne le suppriment pas et ne choisissent pas les co-auteurs ; ils disparaissent avec l'écrit ou leur compte.
 L'administrateur du site a toujours accès.
 
 | GET | `/livres/contents/read/{livreID}` | — | `{ livre, contents }` |

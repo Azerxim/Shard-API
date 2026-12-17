@@ -11,14 +11,14 @@ guerre ou un personnage.
   joueur. L'administrateur du site peut tout.
 - Retirer un lien : droits sur le livre OU sur l'entité (une religion peut refuser un livre qu'on lui attribue).
 - Les liens disparaissent avec le livre ou l'entité (crud_nettoyage.supprimer_liens_livres, et au démarrage).
-- Journaux : mêmes liens (table journauxliens), mais aucun ne donne de droits sur le journal, qui reste à son auteur
-  (crud._check_owner_rights) ; ils disparaissent avec le journal (crud_nettoyage.supprimer_liens_journal) ou l'entité.
+- Journaux : mêmes liens (table journauxliens), mais aucun ne donne de droits sur le journal, qui reste à son auteur et
+  à ses co-auteurs (crud._check_journal_rights) ; ils disparaissent avec le journal (crud_nettoyage.supprimer_liens_journal) ou l'entité.
 """
 from fastapi import HTTPException
 from sqlmodel import Session, select
 
 from ..db import models, schemas
-from .crud import _check_commerce_rights, _check_livre_rights, _check_owner_rights, get_civilisation_by_id, get_commerce_by_id, get_journal, get_livre, get_religion_by_id
+from .crud import _check_commerce_rights, _check_journal_rights, _check_livre_rights, get_civilisation_by_id, get_commerce_by_id, get_journal, get_livre, get_religion_by_id
 from . import crud_conflits, crud_personnages
 
 ENTITES = ("civilisation", "religion", "commerce", "alliance", "guerre", "personnage")
@@ -83,7 +83,8 @@ def peut_gerer_entite(db: Session, user: schemas.Users, entity_type: str, entite
 
 # Ce qu'on lie : livre (table livresliens) ou journal (table journauxliens). Mêmes entités et mêmes règles pour lier
 # (droits sur l'écrit ET sur l'entité) ; seuls les droits sur l'écrit diffèrent : un livre suit crud._check_livre_rights
-# (auteur, dirigeants d'une civilisation liée), un journal reste à son auteur (crud._check_owner_rights).
+# (auteur, co-auteurs, dirigeants d'une civilisation liée), un journal reste à son auteur et à ses co-auteurs
+# (crud._check_journal_rights).
 SUPPORTS = {
     "livre": {
         "model": models.LivresLiens, "fk": "livre_id", "get": get_livre, "nom": "Le livre",
@@ -92,8 +93,8 @@ SUPPORTS = {
     },
     "journal": {
         "model": models.JournauxLiens, "fk": "journal_id", "get": get_journal, "nom": "Le journal",
-        "droits": lambda db, user, journal: _check_owner_rights(user, journal.user_id),
-        "refus": "Seuls l'auteur du journal et les gestionnaires de ce qui y est lié peuvent retirer ce lien",
+        "droits": _check_journal_rights,
+        "refus": "Seuls l'auteur du journal, ses co-auteurs et les gestionnaires de ce qui y est lié peuvent retirer ce lien",
     },
 }
 

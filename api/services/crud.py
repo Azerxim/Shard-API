@@ -15,7 +15,7 @@ from ..integrations import discord_handler
 
 from ..core import utils
 from ..db import models, schemas
-from . import crud_nettoyage, crud_historique, salons_journaux, categories_livres, messages_journaux
+from . import crud_nettoyage, crud_historique, salons_journaux, categories_livres, messages_journaux, coauteurs
 from ..db.database import get_db
 from topazdevsdk import colors
 
@@ -539,6 +539,13 @@ def _check_owner_rights(user: schemas.Users, owner_id: int | None):
     if user.is_disabled or not (user.is_admin or (owner_id is not None and owner_id == user.id)):
         raise HTTPException(status_code=403, detail="Accès refusé")
 
+def _check_journal_rights(db: Session, user: schemas.Users, journal: models.Journaux):
+    # Modifier un journal (informations, liens) : son auteur, un co-auteur (services/coauteurs.py) ou un administrateur ;
+    # le supprimer reste à l'auteur (_check_owner_rights)
+    if not user.is_disabled and coauteurs.est_coauteur(db, "journal", journal.id, user.id):
+        return
+    _check_owner_rights(user, journal.user_id)
+
 def _check_civilisation_rights(db: Session, user: schemas.Users, civilisationID: int | None):
     # Fondateur ou Admin de la civilisation, ou administrateur du site
     db_members = get_members_of_civilisation(db, civilisationID, limit=10000) if civilisationID else []
@@ -563,6 +570,7 @@ def delete_journal(db: Session, user: schemas.Users, v_journalid: int, supprimer
         messages_journaux.oublier(journal.uid)
         # Supprimer le journal de la base de données
         crud_nettoyage.supprimer_liens_journal(db, v_journalid)
+        coauteurs.supprimer_de_ecrit(db, "journal", v_journalid)
         db.delete(journal)
         db.commit()
         return {"fonction": "delete_journal", "resultat": "Journal supprimé", "salon": salon}
@@ -575,7 +583,7 @@ async def update_journal(db: Session, user: schemas.Users, journalID: int, v_jou
     db_journal = get_journal(db, journalID)
     if not db_journal:
         raise HTTPException(status_code=404, detail="Le journal n'existe pas")
-    _check_owner_rights(user, db_journal.user_id)
+    _check_journal_rights(db, user, db_journal)
 
     categorie = salons_journaux.categorie_valide(v_journal.categorie, user, db_journal.categorie) if v_journal.categorie is not None else None
     # Nom, sujet et catégorie Discord du salon créé par le site (un salon lié n'est pas modifié)
@@ -660,6 +668,8 @@ def create_livre(db: Session, user: schemas.Users, v_livre: schemas.Livre):
         link = v_livre.link,
         categorie = categorie,
         published_date = v_livre.published_date,
+        # Comme les journaux : public sauf demande contraire (la valeur était ignorée à la création)
+        is_public = v_livre.is_public if v_livre.is_public is not None else True,
         created_at = dt.datetime.today()
     )
     
@@ -674,12 +684,14 @@ def create_livre(db: Session, user: schemas.Users, v_livre: schemas.Livre):
     db.refresh(db_livre)
     return db_livre
 
-def _check_livre_rights(db: Session, user: schemas.Users, livre: models.Livres):
-    # Mêmes règles que LivreDetail côté ShardUI-2 : son auteur, le Fondateur ou un Admin d'une civilisation liée au
-    # livre, ou un administrateur du site
+def _check_livre_rights(db: Session, user: schemas.Users, livre: models.Livres, suppression: bool = False):
+    # Mêmes règles que LivreDetail côté ShardUI-2 : son auteur, un co-auteur (services/coauteurs.py), le Fondateur ou un
+    # Admin d'une civilisation liée au livre, ou un administrateur du site. Un co-auteur ne supprime pas le livre.
     if user.is_disabled:
         raise HTTPException(status_code=403, detail="Accès refusé")
     if user.is_admin or livre.user_id == user.id:
+        return
+    if not suppression and coauteurs.est_coauteur(db, "livre", livre.id, user.id):
         return
     for civilisationID in get_civilisations_of_livre(db, livre.id):
         if any(m.user_id == user.id and m.role in ("Fondateur", "Admin") for m in get_members_of_civilisation(db, civilisationID, limit=10000)):
@@ -690,13 +702,14 @@ def delete_livre(db: Session, user: schemas.Users, livreID: int):
     livre = get_livre(db, livreID)
     if not livre:
         raise HTTPException(status_code=404, detail="Le livre n'existe pas")
-    _check_livre_rights(db, user, livre)
+    _check_livre_rights(db, user, livre, suppression=True)
 
     try:
-        # Suppression du livre, de ses chapitres et de ses liens (religion, commerce, alliance, personnage)
+        # Suppression du livre, de ses chapitres, de ses liens (religion, commerce, alliance, personnage) et de ses co-auteurs
         for contenu in get_livre_contenus(db, livre.id):
             db.delete(contenu)
         crud_nettoyage.supprimer_liens_livres(db, "livre", livre.id)
+        coauteurs.supprimer_de_ecrit(db, "livre", livre.id)
         db.delete(livre)
         db.commit()
         return {"fonction": "delete_livre", "resultat": "Livre supprimé"}
@@ -750,9 +763,25 @@ def get_livre_contenu(db: Session, ID: int):
     return results.first()
 
 def get_livre_contenus(db: Session, livreID: int):
-    statement = select(models.LivresContenus).where(models.LivresContenus.livre_id == livreID)
+    # Dans l'ordre de lecture (colonne ordre, puis ordre de création)
+    statement = select(models.LivresContenus).where(models.LivresContenus.livre_id == livreID).order_by(models.LivresContenus.ordre, models.LivresContenus.id)
     results = db.exec(statement)
     return results.all()
+
+def reordonner_livre_contenus(db: Session, user: schemas.Users, livreID: int, ids: list[int]):
+    # Nouvel ordre des chapitres : ids = tous les chapitres du livre, chacun une fois, dans l'ordre voulu (0, 1, 2…)
+    livre = get_livre(db, livreID)
+    if not livre:
+        raise HTTPException(status_code=404, detail="Le livre n'existe pas")
+    _check_livre_rights(db, user, livre)
+    contenus = {contenu.id: contenu for contenu in get_livre_contenus(db, livreID)}
+    if len(ids) != len(set(ids)) or set(ids) != set(contenus):
+        raise HTTPException(status_code=400, detail="L'ordre doit reprendre chaque chapitre du livre une seule fois : rechargez la page, un chapitre a peut-être été ajouté ou supprimé entre-temps")
+    for ordre, contenuID in enumerate(ids):
+        contenus[contenuID].ordre = ordre
+        db.add(contenus[contenuID])
+    db.commit()
+    return get_livre_contenus(db, livreID)
 
 def create_livre_contenu(db: Session, user: schemas.Users, v_livre: schemas.LivreContenu):
     db_livre = get_livre(db, v_livre.livre_id)
@@ -822,8 +851,7 @@ def update_livre_contenu(db: Session, user: schemas.Users, contenuID: int, v_liv
             db_contenu.chapitre = v_livre.chapitre
         if v_livre.sous_chapitre is not None:
             db_contenu.sous_chapitre = v_livre.sous_chapitre
-        if v_livre.ordre is not None:
-            db_contenu.ordre = v_livre.ordre
+        # ordre : seulement par reordonner_livre_contenus (un formulaire qui l'omettrait remettrait le chapitre en tête)
         if v_livre.indent is not None:
             db_contenu.indent = v_livre.indent
         if v_livre.content is not None:

@@ -6,7 +6,7 @@ from fastapi.responses import JSONResponse, HTMLResponse, RedirectResponse, File
 from sqlmodel import Session
 
 from ..db import schemas
-from ..services import crud, crud_livres, salons_journaux, categories_livres, salons_lecture, messages_journaux
+from ..services import crud, crud_livres, salons_journaux, categories_livres, salons_lecture, messages_journaux, coauteurs, recherche_livres
 from ..db.database import get_db
 
 # Créer un routeur pour les routes utilisateur
@@ -255,6 +255,18 @@ def read_livre_contenus(livreID: int, db: Session = Depends(get_db)):
         func = {'code': 200, 'livre': livre, 'contents': contenus}
     return JSONResponse(content=jsonable_encoder(func))
 
+@router.put("/livres/{livreID}/chapitres/ordre", tags=["Livres"])
+def reordonner_chapitres(current_user: Annotated[schemas.Users, Depends(crud.secu_get_current_active_user)], livreID: int, ordre: schemas.LivreOrdreChapitres, db: Session = Depends(get_db)):
+    # ids : tous les chapitres du livre, dans le nouvel ordre ; renvoie les chapitres réordonnés
+    contenus = crud.reordonner_livre_contenus(db=db, user=current_user, livreID=livreID, ids=ordre.ids)
+    return JSONResponse(content=jsonable_encoder({'code': 200, 'text': "L'ordre des chapitres est enregistré", 'contents': contenus}))
+
+@router.get("/livres/recherche", tags=["Livres"])
+def rechercher_dans_les_livres(q: str, current_user: Annotated[schemas.Users | None, Depends(crud.secu_get_current_user_optional)] = None, db: Session = Depends(get_db)):
+    # Texte des chapitres (et leurs titres), sans accents ni casse ; livres privés : auteur, co-auteurs, administrateurs
+    # { q, mots, total, livres: [{ livre, occurrences, nombre_passages, passages: [{ contenu_id, numero, chapitre, extrait, surlignes }] }] }
+    return JSONResponse(content=jsonable_encoder(recherche_livres.rechercher(db, q[:200], current_user)))
+
 @router.get("/livres/content/read/{contenuID}", tags=["Livres"])
 def read_livre_contenu(contenuID: int, db: Session = Depends(get_db)):
     contenu = crud.get_livre_contenu(db=db, ID=contenuID)
@@ -263,6 +275,31 @@ def read_livre_contenu(contenuID: int, db: Session = Depends(get_db)):
     else:
         func = {'code': 200, 'content': contenu}
     return JSONResponse(content=jsonable_encoder(func))
+
+#endregion
+# -----------------------------------------------
+#region Co-auteurs
+# Livres et journaux : services/coauteurs.py
+
+@router.get("/coauteurs/list", tags=["Livres", "Journaux"])
+def read_tous_les_coauteurs(db: Session = Depends(get_db)):
+    # [{ support, ecrit_id, user_id }] : « Mes écrits » et écrits privés visibles de leurs co-auteurs dans la bibliothèque
+    return JSONResponse(content=jsonable_encoder(coauteurs.tous(db)))
+
+@router.get("/coauteurs/{support}/{ecritID}", tags=["Livres", "Journaux"])
+def read_coauteurs(support: str, ecritID: int, db: Session = Depends(get_db)):
+    # support : livre ou journal ; [{ id, user_id, username, full_name, image_url, created_at }]
+    return JSONResponse(content=jsonable_encoder(coauteurs.coauteurs_de(db, support, ecritID)))
+
+@router.post("/coauteurs", tags=["Livres", "Journaux"])
+def create_coauteur(current_user: Annotated[schemas.Users, Depends(crud.secu_get_current_active_user)], body: schemas.CoauteurCreate, db: Session = Depends(get_db)):
+    coauteur = coauteurs.ajouter(db, current_user, body.support, body.ecrit_id, body.username)
+    return JSONResponse(content=jsonable_encoder({'code': 200, 'text': f"{coauteur['username']} est désormais co-auteur", 'coauteur': coauteur}))
+
+@router.delete("/coauteurs/{coauteurID}", tags=["Livres", "Journaux"])
+def delete_coauteur(current_user: Annotated[schemas.Users, Depends(crud.secu_get_current_active_user)], coauteurID: int, db: Session = Depends(get_db)):
+    coauteurs.retirer(db, current_user, coauteurID)
+    return JSONResponse(content=jsonable_encoder({'code': 200, 'text': "Le co-auteur est retiré"}))
 
 #endregion
 # -----------------------------------------------

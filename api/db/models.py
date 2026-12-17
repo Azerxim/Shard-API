@@ -127,6 +127,16 @@ class JournauxLiens(SQLModel, table=True):
     created_by: int | None = Field(default=None, foreign_key="users.id")
     created_at: dt.datetime = Field(default_factory=dt.datetime.now)
 
+class EcritsCoauteurs(SQLModel, table=True):
+    # Co-auteur d'un livre ou d'un journal (voir services/coauteurs.py) : il modifie l'écrit comme son auteur, mais ne
+    # le supprime pas et ne gère pas les autres co-auteurs.
+    id: int | None = Field(default=None, primary_key=True)
+    support: str = Field(index=True)      # livre ou journal
+    ecrit_id: int = Field(index=True)
+    user_id: int = Field(foreign_key="users.id", index=True)
+    added_by: int | None = Field(default=None, foreign_key="users.id")
+    created_at: dt.datetime = Field(default_factory=dt.datetime.now)
+
 ############### Civilisations ####################
 
 class CivilisationMembers(SQLModel, table=True):

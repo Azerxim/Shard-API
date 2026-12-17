@@ -15,8 +15,8 @@ Ce module ne dépend que des modèles (crud, crud_conflits et crud_personnages p
 - Élections (crud_elections) : les scrutins disparaissent avec leur civilisation, religion ou alliance ; les postes de
   gouvernement avec leur civilisation ou leur ville. Un personnage supprimé libère ses postes, et ses candidatures
   gardent son nom ; une religion supprimée efface la foi de ses fidèles.
-- Journal : messages signés par des personnages, liens du journal (table journauxliens, voir crud_livres).
-- Livre : ses chapitres (supprimés avec lui par crud ; rattrapés ici au démarrage).
+- Journal : messages signés par des personnages, liens du journal (table journauxliens, voir crud_livres), co-auteurs.
+- Livre : ses chapitres et ses co-auteurs (supprimés avec lui par crud ; rattrapés ici au démarrage).
 - Livre, civilisation, religion, commerce, alliance, guerre, personnage : liens des livres (table livresliens, voir crud_livres),
   et des journaux pour ces entités (table journauxliens).
 - Utilisateur : adhésions, comptes liés, sessions, personnages ; refusé tant qu'il est fondateur. Ses modifications
@@ -344,6 +344,9 @@ def detacher_utilisateur(db: Session, user: models.Users):
         db.delete(inscription)
     for notification in _all(db, models.Notifications, models.Notifications.user_id == user.id):
         db.delete(notification)
+    # Ses places de co-auteur (livres, journaux)
+    for coauteur in _all(db, models.EcritsCoauteurs, models.EcritsCoauteurs.user_id == user.id):
+        db.delete(coauteur)
     supprimer_personnages_utilisateur(db, user.id)
 
     # Écrits et archives conservés, sans auteur
@@ -403,6 +406,11 @@ def nettoyer_references_orphelines(db: Session):
     for contenu in _all(db, models.LivresContenus):
         if not exists(models.Livres, contenu.livre_id):
             db.delete(contenu)
+            counts["livres"] += 1
+    ecrits = {"livre": models.Livres, "journal": models.Journaux}
+    for coauteur in _all(db, models.EcritsCoauteurs):
+        if coauteur.support not in ecrits or not exists(ecrits[coauteur.support], coauteur.ecrit_id) or not exists(models.Users, coauteur.user_id):
+            db.delete(coauteur)
             counts["livres"] += 1
 
     for marche in _all(db, models.MarcheJours):
