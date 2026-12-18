@@ -1,0 +1,291 @@
+"""
+Catalogue du score RP : les règles de SCORE_RP.md (racine de Shard-2) sous forme de données.
+
+Seule source de vérité des règles : le calcul (score_rp/calcul.py), l'API et le site (GET /api/score-rp/catalogue,
+formulaires et Codex) le lisent ; rien n'est recopié ailleurs. Tenir ce fichier et SCORE_RP.md identiques.
+
+Catégories de bâtiments :
+- source : produit des items bruts (3 places, une par item) pour les bâtiments à bonus ;
+- civil, militaire, religieux : rapportent des UC, UM ou UR, et reçoivent les items finis ;
+- bonus : transforme les items bruts reçus en items finis (un par item brut) ;
+- special : effet particulier ; quelques-uns produisent 1 item fini sans source ;
+- monument : une fois par civilisation, beaucoup de points ;
+- connexion : le port (les routes et liaisons maritimes sont des connexions, voir CONNEXIONS).
+"""
+
+# ===== Constantes =====
+
+POINTS_PAR_ITEM = 2                 # item fini donné à un bâtiment du type renforcé
+POINTS_PAR_ITEM_DEGRADE = 1         # item venu d'une source ou d'un bâtiment à bonus occupé, ou par une connexion occupée
+PART_OCCUPEE = 0.5                  # part des points qu'un bâtiment occupé rapporte encore à son propriétaire
+PART_PARTAGEE_OCCUPEE = 0.5         # part des points partagés à travers une connexion occupée
+PLACES_PAR_SOURCE = 3               # items bruts d'une source
+PLACES_PATURAGE_MIXTE = 2           # items bruts d'un pâturage de plusieurs espèces
+ITEMS_BRUTS_MAX_PAR_BONUS = 3       # sources d'un bâtiment à bonus
+ITEMS_FINIS_MAX_PAR_BATIMENT = 3    # items finis reçus par un bâtiment
+ITEMS_PAR_PRODUCTEUR_SANS_SOURCE = 1
+ANIMAUX_MIN = 4                     # une espèce d'un pâturage compte à partir de 4 animaux
+SEUIL_IMMEUBLE = 6                  # lits : maison en dessous, immeuble à partir de là
+PLAFOND_SOLDATS = 0.75              # UM au plus 75 % des UC (villes reliées additionnées)
+DISTANCE_SANS_CARTOGRAPHE = 500     # blocs ; au-delà, un cartographe dans l'une des deux villes
+DUREE_ENTREPOT_JOURS_RP = 7         # items finis gardés par un entrepôt quand la ville est coupée (lot 9)
+
+UNITES = ("UC", "UM", "UR")
+
+CATEGORIES = {
+    "source": "Sources",
+    "civil": "Civils",
+    "militaire": "Militaires",
+    "religieux": "Religieux",
+    "bonus": "Bâtiments à bonus",
+    "special": "Spéciaux",
+    "monument": "Monuments",
+    "connexion": "Connexions",
+}
+
+# ===== Items =====
+
+ITEMS_BRUTS = {
+    "ble": "Blé",
+    "betail": "Bétail",
+    "peaux": "Peaux",
+    "laine": "Laine",
+    "chevaux": "Chevaux",
+    "bois": "Bois",
+    "poisson": "Poisson",
+    "minerai": "Minerai",
+    "pierre": "Pierre",
+    "cire": "Cire",
+    "raisin": "Raisin",
+    "simples": "Simples",
+}
+
+# Item fini : libellé, bâtiments qui le reçoivent (types), unité rapportée
+ITEMS_FINIS = {
+    "pain": {"label": "Pain", "donne_a": ("logement",), "unite": "UC"},
+    "biere": {"label": "Bière", "donne_a": ("logement",), "unite": "UC"},
+    "viande": {"label": "Viande", "donne_a": ("logement",), "unite": "UC"},
+    "cuir": {"label": "Cuir", "donne_a": ("logement",), "unite": "UC"},
+    "etoffe": {"label": "Étoffe", "donne_a": ("logement",), "unite": "UC"},
+    "meubles": {"label": "Meubles", "donne_a": ("logement",), "unite": "UC"},
+    "salaisons": {"label": "Salaisons", "donne_a": ("logement",), "unite": "UC"},
+    "armes": {"label": "Armes", "donne_a": ("caserne",), "unite": "UM"},
+    "montures": {"label": "Montures", "donne_a": ("caserne",), "unite": "UM"},
+    "arcs": {"label": "Arcs", "donne_a": ("tour",), "unite": "UM"},
+    "pierre_taillee": {"label": "Pierre taillée", "donne_a": ("forteresse",), "unite": "UM"},
+    "cierges": {"label": "Cierges", "donne_a": ("chapelle",), "unite": "UR"},
+    "vin": {"label": "Vin", "donne_a": ("monastere",), "unite": "UR"},
+    "encens": {"label": "Encens", "donne_a": ("temple", "cathedrale"), "unite": "UR"},
+    # Items sans source
+    "savoir": {"label": "Savoir", "donne_a": ("logement",), "unite": "UC"},
+    "soins": {"label": "Soins", "donne_a": ("logement",), "unite": "UC"},
+    "administration": {"label": "Administration", "donne_a": ("logement",), "unite": "UC"},
+    "entrainement": {"label": "Entraînement", "donne_a": ("caserne",), "unite": "UM"},
+}
+
+# Espèces d'un pâturage et items bruts qu'elles produisent
+ESPECES = {
+    "moutons": {"label": "Moutons", "items": ("laine",)},
+    "vaches": {"label": "Vaches", "items": ("betail", "peaux")},
+    "cochons": {"label": "Cochons", "items": ("betail",)},
+    "poules": {"label": "Poules", "items": ("betail",)},
+    "chevaux": {"label": "Chevaux", "items": ("chevaux",)},
+}
+
+# ===== Bâtiments =====
+# Clés d'un type :
+#   label, categorie, points {UC, UM, UR} (base), limite ("ville", "civilisation" ou "port" : un par port de la ville),
+#   produit (source : items bruts ; pâturage : selon ses espèces), accepte (bonus : items bruts), item (bonus ou spécial
+#   sans source : item fini produit), champs (lits, religion, animaux), effet (texte des effets sans calcul)
+
+BATIMENTS = {
+    # --- Sources ---
+    "champ": {"label": "Champ", "categorie": "source", "produit": ("ble",)},
+    "paturage": {"label": "Pâturage", "categorie": "source", "produit": (), "champs": ("animaux",)},
+    "foret": {"label": "Forêt exploitée", "categorie": "source", "produit": ("bois",)},
+    "pecherie": {"label": "Pêcherie", "categorie": "source", "produit": ("poisson",)},
+    "mine": {"label": "Mine", "categorie": "source", "produit": ("minerai",)},
+    "carriere": {"label": "Carrière", "categorie": "source", "produit": ("pierre",)},
+    "rucher": {"label": "Rucher", "categorie": "source", "produit": ("cire",)},
+    "vignoble": {"label": "Vignoble", "categorie": "source", "produit": ("raisin",)},
+    "jardin_simples": {"label": "Jardin de simples", "categorie": "source", "produit": ("simples",)},
+
+    # --- Civils ---
+    # Maison (moins de 6 lits) ou immeuble (6 ou plus) : un seul type, voir points_logement
+    "logement": {"label": "Logement", "categorie": "civil", "points": {"UC": 5}, "champs": ("lits",)},
+
+    # --- Militaires ---
+    "caserne": {"label": "Caserne", "categorie": "militaire", "points": {"UM": 5}},
+    "tour": {"label": "Tour", "categorie": "militaire", "points": {"UM": 7}},
+    "forteresse": {"label": "Forteresse", "categorie": "militaire", "points": {"UM": 20}, "limite": "ville"},
+
+    # --- Religieux ---
+    "cimetiere": {"label": "Cimetière", "categorie": "religieux", "points": {"UR": 1}, "champs": ("religion",)},
+    "chapelle": {"label": "Chapelle, sanctuaire", "categorie": "religieux", "points": {"UR": 2}, "champs": ("religion",)},
+    "monastere": {"label": "Monastère", "categorie": "religieux", "points": {"UR": 4, "UC": 2}, "champs": ("religion",)},
+    "temple": {"label": "Temple", "categorie": "religieux", "points": {"UR": 7}, "champs": ("religion",)},
+    "cathedrale": {"label": "Cathédrale", "categorie": "religieux", "points": {"UR": 15}, "limite": "ville", "champs": ("religion",)},
+
+    # --- Bâtiments à bonus ---
+    "boulangerie": {"label": "Boulangerie", "categorie": "bonus", "accepte": ("ble",), "item": "pain"},
+    "taverne": {"label": "Taverne", "categorie": "bonus", "accepte": ("ble",), "item": "biere"},
+    "boucherie": {"label": "Boucherie", "categorie": "bonus", "accepte": ("betail",), "item": "viande"},
+    "tannerie": {"label": "Tannerie", "categorie": "bonus", "accepte": ("peaux",), "item": "cuir"},
+    "tisserand": {"label": "Atelier de tisserand", "categorie": "bonus", "accepte": ("laine",), "item": "etoffe"},
+    "menuiserie": {"label": "Menuiserie", "categorie": "bonus", "accepte": ("bois",), "item": "meubles"},
+    "poissonnerie": {"label": "Poissonnerie", "categorie": "bonus", "accepte": ("poisson",), "item": "salaisons"},
+    "forge": {"label": "Forge", "categorie": "bonus", "accepte": ("minerai",), "item": "armes"},
+    "ecurie": {"label": "Écurie", "categorie": "bonus", "accepte": ("chevaux",), "item": "montures"},
+    "archerie": {"label": "Archerie", "categorie": "bonus", "accepte": ("bois",), "item": "arcs"},
+    "tailleur_pierre": {"label": "Atelier de tailleur de pierre", "categorie": "bonus", "accepte": ("pierre",), "item": "pierre_taillee"},
+    "ciergerie": {"label": "Ciergerie", "categorie": "bonus", "accepte": ("cire",), "item": "cierges"},
+    "pressoir": {"label": "Pressoir", "categorie": "bonus", "accepte": ("raisin",), "item": "vin"},
+    "atelier_encens": {"label": "Atelier d'encens", "categorie": "bonus", "accepte": ("simples",), "item": "encens"},
+
+    # --- Spéciaux : économie ---
+    "marche": {"label": "Marché", "categorie": "special", "effet": "Bâtiment RP, sans effet sur le score."},
+    "entrepot": {"label": "Entrepôt, grenier", "categorie": "special",
+                 "effet": f"Garde les items finis {DUREE_ENTREPOT_JOURS_RP} jours RP si la ville est coupée."},
+    "hotel_monnaies": {"label": "Hôtel des monnaies", "categorie": "special", "effet": "Nécessaire pour imprimer sa propre monnaie."},
+    "relais": {"label": "Relais, caravansérail", "categorie": "special", "effet": "La distance d'une route repart de zéro au relais."},
+    # --- Spéciaux : administration ---
+    "hotel_de_ville": {"label": "Hôtel de ville", "categorie": "special", "limite": "ville", "item": "administration",
+                       "effet": "Permet de faire de la ville la capitale."},
+    "maison_conseil": {"label": "Maison du conseil", "categorie": "special", "limite": "ville",
+                       "effet": "Permet de faire de la ville la capitale, sans point bonus. Pour remplacer une capitale perdue."},
+    "tribunal": {"label": "Tribunal, prison", "categorie": "special", "limite": "ville", "effet": "Bâtiment RP, sans effet sur le score."},
+    "ambassade": {"label": "Ambassade", "categorie": "special", "effet": "Bâtiment RP, sans effet sur le score."},
+    "cartographe": {"label": "Cartographe", "categorie": "special",
+                    "effet": f"Permet une connexion de plus de {DISTANCE_SANS_CARTOGRAPHE} blocs."},
+    # --- Spéciaux : santé et savoir ---
+    "bibliotheque": {"label": "Bibliothèque, école", "categorie": "special", "limite": "ville", "item": "savoir"},
+    "hopital": {"label": "Hôpital, hospice", "categorie": "special", "limite": "ville", "item": "soins",
+                "effet": "Moins de pertes lors d'une révolte."},
+    # --- Spéciaux : défense ---
+    "remparts": {"label": "Remparts", "categorie": "special",
+                 "effet": "Les bâtiments à l'intérieur ne peuvent pas être occupés tant qu'ils tiennent."},
+    "phare": {"label": "Phare", "categorie": "special", "limite": "port",
+              "effet": "Demande un port. Le port peut se connecter à 2 ports de plus."},
+    "arene": {"label": "Arène, lices", "categorie": "special", "limite": "ville", "item": "entrainement", "effet": "Tournois RP."},
+
+    # --- Monuments (une fois par civilisation) ---
+    "palais": {"label": "Palais, château", "categorie": "monument", "points": {"UC": 35, "UM": 25}, "limite": "civilisation"},
+    "grande_forteresse": {"label": "Grande forteresse", "categorie": "monument", "points": {"UM": 60}, "limite": "civilisation"},
+    "grande_bibliotheque": {"label": "Grande bibliothèque", "categorie": "monument", "points": {"UC": 60}, "limite": "civilisation"},
+
+    # --- Connexions ---
+    "port": {"label": "Port", "categorie": "connexion",
+             "effet": "Permet le commerce maritime et la connexion avec un autre port."},
+}
+
+# Routes et liaisons maritimes (table scoreconnexions)
+CONNEXIONS = {
+    "route": {"label": "Route", "effet": f"Connecte deux villes ; {DISTANCE_SANS_CARTOGRAPHE} blocs sans cartographe."},
+    "maritime": {"label": "Liaison maritime", "effet": "Relie deux ports ; un bateau par sens."},
+}
+ETATS_CONNEXION = ("ouverte", "coupee", "occupee")
+
+
+# ===== Fonctions =====
+
+def batiment(type_: str) -> dict | None:
+    return BATIMENTS.get(type_)
+
+def points_logement(lits: int | None) -> int:
+    # Maison : moins de 6 lits, 5 UC ; immeuble : 6 lits ou plus, 10 UC
+    return 10 if (lits or 0) >= SEUIL_IMMEUBLE else 5
+
+def label_logement(lits: int | None) -> str:
+    return "Immeuble" if (lits or 0) >= SEUIL_IMMEUBLE else "Maison"
+
+def points_base(type_: str, lits: int | None = None) -> dict:
+    if type_ == "logement":
+        return {"UC": points_logement(lits)}
+    return dict((BATIMENTS.get(type_) or {}).get("points") or {})
+
+def especes_valides(animaux: dict | None) -> list[str]:
+    # Espèces connues d'au moins ANIMAUX_MIN animaux
+    return [espece for espece, nombre in (animaux or {}).items() if espece in ESPECES and (nombre or 0) >= ANIMAUX_MIN]
+
+def items_bruts_produits(type_: str, animaux: dict | None = None) -> tuple[str, ...]:
+    if type_ == "paturage":
+        items = []
+        for espece in especes_valides(animaux):
+            items += [item for item in ESPECES[espece]["items"] if item not in items]
+        return tuple(items)
+    return tuple((BATIMENTS.get(type_) or {}).get("produit") or ())
+
+def places_source(type_: str, animaux: dict | None = None) -> int:
+    if (BATIMENTS.get(type_) or {}).get("categorie") != "source":
+        return 0
+    if type_ == "paturage":
+        especes = especes_valides(animaux)
+        if not especes:
+            return 0
+        return PLACES_PAR_SOURCE if len(especes) == 1 else PLACES_PATURAGE_MIXTE
+    return PLACES_PAR_SOURCE
+
+def item_fini(type_: str) -> str | None:
+    return (BATIMENTS.get(type_) or {}).get("item")
+
+def produit_sans_source(type_: str) -> bool:
+    # Spéciaux qui donnent un item fini sans source (bibliothèque, hôpital, hôtel de ville, arène)
+    info = BATIMENTS.get(type_) or {}
+    return info.get("categorie") == "special" and bool(info.get("item"))
+
+def est_producteur(type_: str) -> bool:
+    return (BATIMENTS.get(type_) or {}).get("categorie") == "bonus" or produit_sans_source(type_)
+
+def renforce(type_: str) -> tuple[str, ...]:
+    item = item_fini(type_)
+    return ITEMS_FINIS[item]["donne_a"] if item else ()
+
+def receveurs() -> set[str]:
+    # Types qui peuvent recevoir des items finis
+    return {cible for item in ITEMS_FINIS.values() for cible in item["donne_a"]}
+
+def catalogue_public() -> dict:
+    """Le catalogue tel que le site le lit (GET /api/score-rp/catalogue)."""
+    batiments = []
+    for cle, info in BATIMENTS.items():
+        item = info.get("item")
+        batiments.append({
+            "type": cle,
+            "label": info["label"],
+            "categorie": info["categorie"],
+            "points": points_base(cle) if cle != "logement" else {"UC": None},
+            "limite": info.get("limite"),
+            "produit": list(info.get("produit") or ()),
+            "accepte": list(info.get("accepte") or ()),
+            "item": item,
+            "renforce": list(ITEMS_FINIS[item]["donne_a"]) if item else [],
+            "sans_source": produit_sans_source(cle),
+            "champs": list(info.get("champs") or ()),
+            "effet": info.get("effet"),
+        })
+    return {
+        "categories": CATEGORIES,
+        "batiments": batiments,
+        "logements": [
+            {"label": "Maison", "lits_max": SEUIL_IMMEUBLE - 1, "points": {"UC": points_logement(1)}},
+            {"label": "Immeuble", "lits_min": SEUIL_IMMEUBLE, "points": {"UC": points_logement(SEUIL_IMMEUBLE)}},
+        ],
+        "items_bruts": [{"item": cle, "label": label} for cle, label in ITEMS_BRUTS.items()],
+        "items_finis": [{"item": cle, "label": info["label"], "donne_a": list(info["donne_a"]), "unite": info["unite"]}
+                        for cle, info in ITEMS_FINIS.items()],
+        "especes": [{"espece": cle, "label": info["label"], "items": list(info["items"])} for cle, info in ESPECES.items()],
+        "connexions": [{"type": cle, **info} for cle, info in CONNEXIONS.items()],
+        "constantes": {
+            "points_par_item": POINTS_PAR_ITEM,
+            "points_par_item_degrade": POINTS_PAR_ITEM_DEGRADE,
+            "part_occupee": PART_OCCUPEE,
+            "places_par_source": PLACES_PAR_SOURCE,
+            "places_paturage_mixte": PLACES_PATURAGE_MIXTE,
+            "items_bruts_max_par_bonus": ITEMS_BRUTS_MAX_PAR_BONUS,
+            "items_finis_max_par_batiment": ITEMS_FINIS_MAX_PAR_BATIMENT,
+            "animaux_min": ANIMAUX_MIN,
+            "seuil_immeuble": SEUIL_IMMEUBLE,
+            "plafond_soldats": PLAFOND_SOLDATS,
+            "distance_sans_cartographe": DISTANCE_SANS_CARTOGRAPHE,
+        },
+    }

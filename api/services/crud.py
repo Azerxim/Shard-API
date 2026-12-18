@@ -1380,12 +1380,17 @@ def create_ville(db: Session, user: schemas.Users, v_ville: schemas.VilleCreate)
     if not get_civilisation_by_id(db, v_ville.civilisation_id):
         raise HTTPException(status_code=404, detail="La civilisation n'existe pas")
     _check_civilisation_rights(db, user, v_ville.civilisation_id)
+    # Une ville neuve n'a aucun bâtiment : ni habitant (sa population = ses UC du score RP), ni hôtel de ville pour
+    # être capitale (score_rp.service)
+    if v_ville.is_capital:
+        from .score_rp import service as score_rp  # import local : le score RP importe crud
+        raise HTTPException(status_code=400, detail=score_rp.MESSAGE_CAPITALE)
     db_ville = models.Villes(
         civilisation_id = v_ville.civilisation_id,
         title = v_ville.title,
         description = v_ville.description,
         introduction = (v_ville.introduction or "").strip() or None,
-        population = v_ville.population,
+        population = 0,
         dimension_id = v_ville.dimension_id,
         x = v_ville.x,
         z = v_ville.z,
@@ -1408,12 +1413,11 @@ def _delete_ville_tree(db: Session, db_ville: models.Villes):
         db.delete(quartier)
     delete_cartographies_by_types(db, "ville", db_ville.id)
     delete_cartographies_by_types(db, "destructible", db_ville.id)
-    from . import crud_population, crud_marches, crud_fermes  # import local : ces modules importent crud
+    from . import crud_marches, crud_fermes  # import local : ces modules importent crud
     crud_marches.supprimer_foires_ville(db, db_ville.id)
     for zone in get_cartographies_by_types(db, "commerciale", db_ville.id, limit=10000):
         crud_marches.supprimer_jours_zone(db, zone.id)
     delete_cartographies_by_types(db, "commerciale", db_ville.id)
-    crud_population.supprimer_ajustements_ville(db, db_ville.id)
     crud_fermes.detacher_ville(db, db_ville.id)
     crud_nettoyage.detacher_ville(db, db_ville.id)
     db.delete(db_ville)
@@ -1459,10 +1463,7 @@ def update_ville(db: Session, user: schemas.Users, villeID: int, v_ville: schema
         # Introduction vidée : la carte reprend un extrait de la description
         if v_ville.introduction is not None:
             db_ville.introduction = v_ville.introduction.strip() or None
-        # Population mesurée par le relevé de la sauvegarde : seul un administrateur la corrige directement
-        # (les autres passent par un ajustement validé, voir crud_population)
-        if v_ville.population is not None and user.is_admin:
-            db_ville.population = v_ville.population
+        # La population ne se saisit pas : ce sont les UC du score RP (score_rp.service.synchroniser)
         if v_ville.dimension_id is not None:
             db_ville.dimension_id = v_ville.dimension_id
         if v_ville.x is not None:
@@ -1472,13 +1473,22 @@ def update_ville(db: Session, user: schemas.Users, villeID: int, v_ville: schema
         if v_ville.founded_date is not None:
             db_ville.founded_date = v_ville.founded_date
         if v_ville.is_capital is not None:
+            from .score_rp import service as score_rp  # import local : le score RP importe crud
+            if v_ville.is_capital and not db_ville.is_capital and not score_rp.peut_etre_capitale(db, db_ville.id):
+                raise HTTPException(status_code=400, detail=score_rp.MESSAGE_CAPITALE)
             db_ville.is_capital = v_ville.is_capital
         if v_ville.is_public is not None:
             db_ville.is_public = v_ville.is_public
             _visibilite_si_inactive(db, db_ville, db_ville.civilisation_id)
+        ancienne_civilisation = avant.get("civilisation_id")
         db.add(db_ville)
         db.commit()
         db.refresh(db_ville)
+        if ancienne_civilisation != db_ville.civilisation_id:
+            # La ville emporte ses bâtiments : le score des deux civilisations change (groupes, plafond des soldats)
+            from .score_rp import service as score_rp
+            score_rp.synchroniser(db, ancienne_civilisation)
+            score_rp.synchroniser(db, db_ville.civilisation_id)
         crud_historique.enregistrer(db, user, "ville", villeID, avant, db_ville)
         return get_ville_by_id(db=db, ID=villeID)
     return {"error": 404, "text": "La ville n'a pas été trouvée"}
@@ -1510,7 +1520,7 @@ def create_quartier(db: Session, user: schemas.Users, v_quartier: schemas.Quarti
         ville_id = v_quartier.ville_id,
         title = v_quartier.title,
         description = v_quartier.description,
-        population = v_quartier.population,
+        population = None,  # plus de population par quartier : elle vient des bâtiments, déclarés par ville
         # Sans coordonnées, le quartier est placé au centre de sa ville
         x = v_quartier.x if v_quartier.x is not None else db_ville.x,
         z = v_quartier.z if v_quartier.z is not None else db_ville.z,
@@ -1567,8 +1577,6 @@ def update_quartier(db: Session, user: schemas.Users, quartierID: int, v_quartie
             db_quartier.title = v_quartier.title
         if v_quartier.description is not None:
             db_quartier.description = v_quartier.description
-        if v_quartier.population is not None:
-            db_quartier.population = v_quartier.population
         if v_quartier.x is not None:
             db_quartier.x = v_quartier.x
         if v_quartier.z is not None:
@@ -1938,121 +1946,6 @@ def update_religion(db: Session, user: schemas.Users, religionID: int, v_religio
         crud_historique.enregistrer(db, user, "religion", religionID, avant, db_religion)
         return get_religion_by_id(db=db, ID=religionID)
     return {"error": 404, "text": "La religion n'a pas été trouvée"}
-
-def add_religion_to_ville(db: Session, user: schemas.Users, villeID: int, v_religionid: int, influence: float): 
-    db_ville = get_ville_by_id(db, villeID)
-    db_civilisation = get_civilisation_by_id(db, db_ville.civilisation_id) if db_ville else None
-    db_members = get_members_of_civilisation(db, db_civilisation.id) if db_civilisation else []
-    db_religion = get_religion_by_id(db, v_religionid)
-
-    if not db_ville:
-        return {"error": 404, "text": "La ville n'a pas été trouvée"}
-
-    # Fondateur ou Admin de la civilisation de la ville, ou administrateur du site
-    _check_member_rights(user, db_members)
-    if not db_religion:
-        return {"error": 404, "text": "La religion n'a pas été trouvée"}
-    else:
-        religion = {
-            "id": db_religion.id,
-            "title": db_religion.title,
-            "description": db_religion.description,
-            "created_at": db_religion.created_at,
-            "date_founded": db_religion.date_founded,
-            "color": db_religion.color,
-            "icon": db_religion.icon,
-            "is_public": db_religion.is_public,
-            "influence": influence
-        }
-
-    try:
-        db_ville_religion = models.VillesReligions(
-            ville_id=villeID,
-            religion_id=v_religionid,
-            influence=influence
-        )
-        db.add(db_ville_religion)
-        db.commit()
-        db.refresh(db_ville_religion)
-        return {"fonction": "add_religion_to_ville", "resultat": "Religion ajoutée à la ville", "religion": religion}
-    except Exception as e:
-        print(f"Erreur lors de l'ajout de la religion {v_religionid} à la ville {villeID}: {e}")
-        return {"fonction": "add_religion_to_ville", "erreur": "Une erreur est survenue lors de l'ajout de la religion à la ville", "details": str(e)}
-
-def update_influence_of_religion_in_ville(db: Session, user: schemas.Users, villeID: int, v_religionid: int, influence: float):
-    db_ville = get_ville_by_id(db, villeID)
-    db_civilisation = get_civilisation_by_id(db, db_ville.civilisation_id) if db_ville else None
-    db_members = get_members_of_civilisation(db, db_civilisation.id) if db_civilisation else []
-    db_religion = get_religion_by_id(db, v_religionid)
-
-    if not db_ville:
-        return {"error": 404, "text": "La ville n'a pas été trouvée"}
-
-    # Fondateur ou Admin de la civilisation de la ville, ou administrateur du site
-    _check_member_rights(user, db_members)
-    if not db_religion:
-        return {"error": 404, "text": "La religion n'a pas été trouvée"}
-    else:
-        religion = {
-            "id": db_religion.id,
-            "title": db_religion.title,
-            "description": db_religion.description,
-            "created_at": db_religion.created_at,
-            "date_founded": db_religion.date_founded,
-            "color": db_religion.color,
-            "icon": db_religion.icon,
-            "is_public": db_religion.is_public,
-            "influence": None
-        }
-
-    try:
-        db_ville_religion = db.exec(
-            select(models.VillesReligions).where(
-                models.VillesReligions.ville_id == villeID,
-                models.VillesReligions.religion_id == v_religionid
-            )
-        ).first()
-        if not db_ville_religion:
-            return {"error": 404, "text": "La religion n'est pas associée à la ville"}
-        db_ville_religion.influence = influence
-        db.add(db_ville_religion)
-        db.commit()
-        db.refresh(db_ville_religion)
-        religion["influence"] = db_ville_religion.influence
-        return {"fonction": "update_influence_of_religion_in_ville", "resultat": "Influence mise à jour", "religion": religion}
-    except Exception as e:
-        print(f"Erreur lors de la mise à jour de l'influence de la religion {v_religionid} dans la ville {villeID}: {e}")
-        return {"fonction": "update_influence_of_religion_in_ville", "erreur": "Une erreur est survenue lors de la mise à jour de l'influence", "details": str(e)}
-
-def delete_religion_from_ville(db: Session, user: schemas.Users, villeID: int, v_religionid: int):
-    db_ville = get_ville_by_id(db, villeID)
-    db_civilisation = get_civilisation_by_id(db, db_ville.civilisation_id) if db_ville else None
-    db_members = get_members_of_civilisation(db, db_civilisation.id) if db_civilisation else []
-    db_religion = get_religion_by_id(db, v_religionid)
-
-    if not db_ville:
-        return {"error": 404, "text": "La ville n'a pas été trouvée"}
-
-    # Fondateur ou Admin de la civilisation de la ville, ou administrateur du site
-    _check_member_rights(user, db_members)
-    if not db_religion:
-        return {"error": 404, "text": "La religion n'a pas été trouvée"}
-
-    try:
-        db_ville_religion = db.exec(
-            select(models.VillesReligions).where(
-                models.VillesReligions.ville_id == villeID,
-                models.VillesReligions.religion_id == v_religionid
-            )
-        ).first()
-        if not db_ville_religion:
-            return {"fonction": "delete_religion_from_ville", "erreur": "La relation ville-religion n'existe pas"}
-        db.delete(db_ville_religion)
-        db.commit()
-        return {"fonction": "delete_religion_from_ville", "resultat": "Relation supprimée"}
-    except Exception as e:
-        print(f"Erreur lors de la suppression de la religion {v_religionid} de la ville {villeID}: {e}")
-        return {"fonction": "delete_religion_from_ville", "erreur": "Une erreur est survenue lors de la suppression de la relation ville-religion", "details": str(e)}
 
 def transfer_founder_of_religion(db: Session, user: schemas.Users, religionID: int, new_founder_id: int, former_role: str = "Admin"):
     db_religion = get_religion_by_id(db, religionID)

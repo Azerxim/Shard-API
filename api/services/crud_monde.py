@@ -2,8 +2,12 @@
 
 Un relevé correspond à une lecture de la sauvegarde (scripts/map-generator/world_stats.py de ShardUI-2-Maps) :
 totaux par dimension, mesures rapportées aux villes et quartiers, zones les plus fréquentées et joueurs.
-L'API se contente de recevoir, de compléter avec les données du site (comptes liés, populations déclarées,
-personnages domiciliés) et de conserver l'historique ; tout le calcul se fait à la lecture du monde.
+L'API se contente de recevoir, de compléter avec les données du site (comptes liés, personnages domiciliés) et de
+conserver l'historique ; tout le calcul se fait à la lecture du monde.
+
+Depuis le score RP (décembre 2026), le relevé ne compte plus les lits et n'écrit plus la population des villes : elle
+vient de leurs bâtiments (UC, services/score_rp). Les colonnes lits, lits_actifs, population et population_declaree
+des tables Monde* restent pour l'historique des relevés anciens, mais ne sont plus remplies.
 """
 import datetime as dt
 import json
@@ -29,8 +33,6 @@ PLAYERDB_URL = os.environ.get("SHARD_PLAYERDB_URL") or "https://playerdb.co/api/
 PLAYERDB_TIMEOUT = 10
 
 ENTITES = ("civilisation", "ville", "quartier")
-# Lieux dont la population du site est réécrite à chaque relevé (une civilisation n'a pas de population)
-ENTITES_PEUPLEES = {"ville": models.Villes, "quartier": models.Quartiers}
 
 
 def _uuid_hex(value: str | None) -> str:
@@ -54,15 +56,6 @@ def _comptes_minecraft(db: Session):
     for platform in db.exec(select(models.UserPlatforms).where(models.UserPlatforms.platform == "microsoft")).all():
         comptes[_uuid_hex(platform.uid)] = (platform.user_id, platform.username)
     return comptes
-
-
-def _populations_declarees(db: Session):
-    populations = {"ville": {}, "quartier": {}, "civilisation": {}}
-    for ville in db.exec(select(models.Villes)).all():
-        populations["ville"][ville.id] = ville.population
-    for quartier in db.exec(select(models.Quartiers)).all():
-        populations["quartier"][quartier.id] = quartier.population
-    return populations
 
 
 def _personnages_domicilies(db: Session):
@@ -96,13 +89,9 @@ def enregistrer_releve(db: Session, payload: schemas.MondeReleveCreate):
     releve.chunks = _somme(d.chunks for d in payload.dimensions)
     releve.chunks_actifs = _somme(d.chunks_actifs for d in payload.dimensions)
     releve.heures_presence = round(_somme(d.heures_presence for d in payload.dimensions), 2)
-    releve.lits = _somme(d.lits for d in payload.dimensions)
-    releve.lits_actifs = _somme(d.lits_actifs for d in payload.dimensions)
     releve.villageois = _somme(d.villageois for d in payload.dimensions)
     releve.entites = _somme(d.entites for d in payload.dimensions)
     releve.chunks_illisibles = _somme(d.chunks_illisibles for d in payload.dimensions)
-    # Population du monde : villes seulement (les quartiers sont inclus dans leur ville, les civilisations en sont la somme)
-    releve.population = _somme(l.population for l in payload.lieux if l.entity_type == "ville")
     releve.joueurs = len(payload.joueurs)
     releve.joueurs_actifs = len([j for j in payload.joueurs if j.is_actif])
     releve.heures_jeu = round(_somme(j.heures_jeu for j in payload.joueurs), 2)
@@ -113,14 +102,12 @@ def enregistrer_releve(db: Session, payload: schemas.MondeReleveCreate):
     for dimension in payload.dimensions:
         db.add(models.MondeDimensionsStats(releve_id=releve.id, **dimension.model_dump()))
 
-    populations = _populations_declarees(db)
     personnages = _personnages_domicilies(db)
     for lieu in payload.lieux:
         if lieu.entity_type not in ENTITES:
             continue
         db.add(models.MondeLieux(
             releve_id=releve.id,
-            population_declaree=populations.get(lieu.entity_type, {}).get(lieu.entity_id),
             personnages=personnages.get(lieu.entity_type, {}).get(lieu.entity_id, 0),
             **lieu.model_dump(),
         ))
@@ -138,35 +125,10 @@ def enregistrer_releve(db: Session, payload: schemas.MondeReleveCreate):
         db.add(models.MondeJoueurs(releve_id=releve.id, user_id=user_id, **valeurs))
 
     db.commit()
-    populations_appliquees = _appliquer_populations(db, payload)
     supprimes = _purger_anciens_releves(db)
     db.refresh(releve)  # le commit périme l'objet : le relire avant de le renvoyer
     resoudre_pseudos_en_fond(releve.id)
-    return {"releve": releve, "supprimes": supprimes, "populations": populations_appliquees}
-
-
-def _appliquer_populations(db: Session, payload: schemas.MondeReleveCreate):
-    """Écrit la population mesurée dans les villes et les quartiers du site.
-
-    Seuls les lieux d'une dimension réellement lue sont touchés : une dimension absente de la sauvegarde
-    ne doit pas remettre ses villes à zéro. La valeur précédente reste consultable dans le relevé
-    (MondeLieux.population_declaree).
-    """
-    sources_lues = {dimension.source for dimension in payload.dimensions if dimension.source is not None}
-    modifies = {"villes": 0, "quartiers": 0}
-    for lieu in payload.lieux:
-        table = ENTITES_PEUPLEES.get(lieu.entity_type)
-        if table is None or lieu.population is None or lieu.source is None or lieu.source not in sources_lues:
-            continue
-        entite = db.get(table, lieu.entity_id)
-        if entite is None or entite.population == lieu.population:
-            continue
-        entite.population = lieu.population
-        db.add(entite)
-        modifies["villes" if lieu.entity_type == "ville" else "quartiers"] += 1
-    if modifies["villes"] or modifies["quartiers"]:
-        db.commit()
-    return modifies
+    return {"releve": releve, "supprimes": supprimes}
 
 
 def _purger_anciens_releves(db: Session):
@@ -321,18 +283,7 @@ def lieux(db: Session, releve_id: int | None = None):
     """Mesures par ville, quartier et civilisation, les plus fréquentés d'abord."""
     releve = _releve_ou_dernier(db, releve_id)
     lignes = _lignes(db, models.MondeLieux, releve.id, models.MondeLieux.heures_presence.desc())
-    precedent = _precedent(db, releve)
-    # Population du même lieu au relevé précédent, pour suivre son évolution
-    avant = {}
-    if precedent:
-        for ligne in _lignes(db, models.MondeLieux, precedent.id):
-            avant[(ligne.entity_type, ligne.entity_id)] = ligne.population
-    resultat = []
-    for lieu in lignes:
-        infos = _lieu_infos(db, lieu)
-        infos["population_precedente"] = avant.get((lieu.entity_type, lieu.entity_id))
-        resultat.append(infos)
-    return {"releve": releve, "lieux": resultat}
+    return {"releve": releve, "lieux": [_lieu_infos(db, lieu) for lieu in lignes]}
 
 
 def _precedent(db: Session, releve: models.MondeReleves):
@@ -341,28 +292,13 @@ def _precedent(db: Session, releve: models.MondeReleves):
     ).first()
 
 
-def _population_villes(db: Session, releve_id: int):
-    return _somme(ligne.population for ligne in db.exec(select(models.MondeLieux).where(
-        models.MondeLieux.releve_id == releve_id, models.MondeLieux.entity_type == "ville")).all())
-
-
 def historique(db: Session, limit: int = 52):
-    """Totaux des derniers relevés, du plus ancien au plus récent (courbes d'évolution).
-
-    Les relevés antérieurs au champ `population` reprennent la somme de leurs villes.
-    """
+    """Totaux des derniers relevés, du plus ancien au plus récent (courbes d'évolution)."""
     releves = list(reversed(liste_releves(db, limit)))
-    manquants = [releve.id for releve in releves if releve.population is None]
-    sommes = {}
-    if manquants:
-        for ligne in db.exec(select(models.MondeLieux).where(
-                models.MondeLieux.releve_id.in_(manquants), models.MondeLieux.entity_type == "ville")).all():
-            sommes[ligne.releve_id] = sommes.get(ligne.releve_id, 0) + (ligne.population or 0)
-    champs = ("heures_presence", "heures_jeu", "joueurs", "joueurs_actifs", "lits", "villageois", "chunks")
+    champs = ("heures_presence", "heures_jeu", "joueurs", "joueurs_actifs", "villageois", "chunks")
     return [{
         "id": releve.id,
         "date": releve.releve_at or releve.created_at,
-        "population": releve.population if releve.population is not None else sommes.get(releve.id, 0),
         **{champ: getattr(releve, champ) for champ in champs},
     } for releve in releves]
 
@@ -388,11 +324,9 @@ def resume(db: Session, releve_id: int | None = None, zones_limit: int = 20, jou
     precedent = _precedent(db, releve)
     evolution = {}
     if precedent:
-        for champ in ("chunks", "chunks_actifs", "heures_presence", "lits", "lits_actifs", "villageois",
-                      "joueurs", "joueurs_actifs", "heures_jeu", "population"):
+        for champ in ("chunks", "chunks_actifs", "heures_presence", "villageois",
+                      "joueurs", "joueurs_actifs", "heures_jeu"):
             ancien, nouveau = getattr(precedent, champ), getattr(releve, champ)
-            if champ == "population" and ancien is None:
-                ancien = _population_villes(db, precedent.id)  # relevé antérieur au champ population
             if ancien is not None and nouveau is not None:
                 evolution[champ] = round(nouveau - ancien, 2)
     return {

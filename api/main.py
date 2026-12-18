@@ -6,11 +6,12 @@ from fastapi.middleware.cors import CORSMiddleware
 from starlette.exceptions import HTTPException as StarletteHTTPException
 from contextlib import asynccontextmanager
 
-from .db.database import get_db, create_db_and_tables, check_database_tables, migrate_commerces_owner_to_members, migrate_livres_civilisation_to_liens, migrate_catalogue_prix_en_petits_tetras
+from .db.database import get_db, create_db_and_tables, check_database_tables, migrate_commerces_owner_to_members, migrate_livres_civilisation_to_liens, migrate_catalogue_prix_en_petits_tetras, supprimer_ajustements_population
 
 from .core import utils
 from topazdevsdk import colors
 from .services import crud, crud_nettoyage, crud_personnages
+from .services.score_rp import service as score_rp_service
 from .routes.pages import router as pages_router, templates, page_context
 from .routes.users import router as users_router
 from .routes.bibliotheque import router as bibliotheque_router
@@ -26,7 +27,6 @@ from .routes.notifications import router as notifications_router
 from .routes.personnages import router as personnages_router
 from .routes.monde import router as monde_router
 from .routes.actions import router as actions_router
-from .routes.population import router as population_router
 from .routes.catalogue import router as catalogue_router
 from .routes.marches import router as marches_router
 from .routes.fermes import router as fermes_router
@@ -36,6 +36,7 @@ from .routes.lignees import router as lignees_router
 from .routes.descriptions import router as descriptions_router
 from .routes.elections import router as elections_router
 from .routes.historique import router as historique_router
+from .routes.score_rp import router as score_rp_router
 
 
 ################# App Initialization #################
@@ -57,6 +58,7 @@ async def lifespan(app_: FastAPI):
     migrate_commerces_owner_to_members()
     migrate_livres_civilisation_to_liens()
     migrate_catalogue_prix_en_petits_tetras()
+    supprimer_ajustements_population()
     print(f"{colors.BColors.GREEN}INFO{colors.BColors.END}:     Base de données initialisée.")
     print(f"{colors.BColors.GREEN}INFO{colors.BColors.END}:     -------------------")
     
@@ -76,6 +78,9 @@ async def lifespan(app_: FastAPI):
     # Références laissées par d'anciennes suppressions (alliances, guerres, personnages)
     cleanup = crud_nettoyage.nettoyer_references_orphelines(db)
     print(f"{colors.BColors.GREEN}INFO{colors.BColors.END}:     Références orphelines corrigées : {cleanup}")
+    # Score RP : population des villes = leurs UC, religions des villes = leurs UR (services/score_rp/service.py)
+    synchronisees = score_rp_service.synchroniser_tout(db)
+    print(f"{colors.BColors.GREEN}INFO{colors.BColors.END}:     Score RP : population et religions recalculées pour {synchronisees} civilisation(s)")
     seeded = crud_personnages.seed_referentiels(db)
     print(f"{colors.BColors.GREEN}INFO{colors.BColors.END}:     Espèces et classes de personnages ajoutées : {seeded}")
     print(f"{colors.BColors.GREEN}INFO{colors.BColors.END}:     -------------------")
@@ -145,8 +150,6 @@ app.include_router(monde_router)
 
 app.include_router(actions_router)
 
-app.include_router(population_router)
-
 app.include_router(catalogue_router)
 
 app.include_router(marches_router)
@@ -162,6 +165,7 @@ app.include_router(lignees_router)
 app.include_router(descriptions_router)
 app.include_router(elections_router)
 app.include_router(historique_router)
+app.include_router(score_rp_router)
 
 ################# 404 Handler #################
 

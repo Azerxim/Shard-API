@@ -1,20 +1,19 @@
 """
 Tableau de bord des modérateurs RP : tout ce qui attend une décision, ce qui reste à suivre, et l'historique.
 
-- À traiter : déclarations de guerre en attente, ajustements de population, fermes déclarées, pièges révélés à juger.
-  Une demande ou un piège dont le modérateur est l'auteur y est signalé (propre = True) : il peut le trancher lui-même.
+- À traiter : déclarations de guerre en attente, fermes déclarées, pièges révélés à juger.
+  Un piège dont le modérateur est l'auteur y est signalé (propre = True) : il peut le trancher lui-même.
 - Suivi : guerres en cours (à clore une fois l'issue jouée), fermes à mettre en conformité (le joueur a la main),
   actions encore scellées (lecture tracée possible).
 - Historique : décisions des modérateurs et lectures tracées, des plus récentes aux plus anciennes, reconstituées à
   partir des tables de chaque domaine (aucune table d'historique séparée à tenir à jour).
 
-Les décisions passent par les routes de chaque domaine (guerres, population, fermes, actions) : ce module ne fait que lire.
+Les décisions passent par les routes de chaque domaine (guerres, fermes, actions) : ce module ne fait que lire.
 """
 from sqlmodel import Session, select
 
 from ..db import models, schemas
-from . import crud_actions, crud_conflits, crud_fermes, crud_population
-from .crud import get_ville_by_id
+from . import crud_actions, crud_conflits, crud_fermes
 
 HISTORIQUE_MAX = 200  # entrées de l'historique renvoyées, des plus récentes aux plus anciennes
 
@@ -23,7 +22,6 @@ HISTORIQUE_MAX = 200  # entrées de l'historique renvoyées, des plus récentes 
 
 def _a_traiter(db: Session, user: schemas.Users):
     guerres = db.exec(select(models.Guerres).where(models.Guerres.status == "en_attente").order_by(models.Guerres.declared_at)).all()
-    ajustements = crud_population.ajustements_en_attente(db, user)
     fermes = db.exec(select(models.Fermes).where(models.Fermes.status == "en_attente").order_by(models.Fermes.created_at)).all()
     pieges = db.exec(
         select(models.ActionsSecretes)
@@ -33,7 +31,6 @@ def _a_traiter(db: Session, user: schemas.Users):
     ).all()
     return {
         "guerres": [crud_conflits.guerre_infos(db, guerre) for guerre in guerres],
-        "ajustements": [{**ajustement, "propre": (ajustement["demande_par"] or {}).get("id") == user.id} for ajustement in ajustements],
         "fermes": [crud_fermes.ferme_infos(db, ferme) for ferme in fermes],
         "pieges": [{**crud_actions.action_complete(db, action), "propre": crud_actions.est_auteur(db, user, action)} for action in pieges],
     }
@@ -83,21 +80,6 @@ def _historique_guerres(db: Session):
         for evenement, guerre in db.exec(statement).all()
     ]
 
-def _historique_population(db: Session):
-    decisions = {"accepte": "Ajustement accepté", "refuse": "Ajustement refusé", "retire": "Ajustement retiré"}
-    statement = select(models.PopulationAjustements).where(
-        models.PopulationAjustements.decision_at.is_not(None), models.PopulationAjustements.moderateur_id.is_not(None)
-    )
-    entrees = []
-    for ajustement in db.exec(statement).all():
-        db_ville = get_ville_by_id(db, ajustement.ville_id) if ajustement.ville_id else None
-        titre = f"{db_ville.title if db_ville else 'Ville disparue'} ({'+' if ajustement.ecart > 0 else '−'}{abs(ajustement.ecart)})"
-        lien = f"/civilisation/{db_ville.civilisation_id}/ville/{db_ville.id}#population" if db_ville else None
-        note = ajustement.decision_note or ajustement.motif
-        entrees.append(_entree("population", ajustement.decision_at, titre, ajustement.moderateur_id, db,
-                               decisions.get(ajustement.status, ajustement.status), lien, note))
-    return entrees
-
 def _historique_fermes(db: Session):
     decisions = {"validee": "Ferme validée", "a_corriger": "Mise en conformité demandée"}
     statement = select(models.Fermes).where(models.Fermes.decision_at.is_not(None))
@@ -137,7 +119,7 @@ def _historique_chroniques(db: Session):
 
 def historique(db: Session, limite: int = HISTORIQUE_MAX):
     entrees = (
-        _historique_guerres(db) + _historique_population(db) + _historique_fermes(db)
+        _historique_guerres(db) + _historique_fermes(db)
         + _historique_actions(db) + _historique_chroniques(db)
     )
     entrees = [entree for entree in entrees if entree["date"] is not None]
@@ -147,6 +129,6 @@ def historique(db: Session, limite: int = HISTORIQUE_MAX):
 #endregion
 
 def tableau(db: Session, user: schemas.Users):
-    # { a_traiter: { guerres, ajustements, fermes, pieges }, suivi: { guerres, fermes, actions_scellees }, historique }
+    # { a_traiter: { guerres, fermes, pieges }, suivi: { guerres, fermes, actions_scellees }, historique }
     crud_conflits._require_moderateur(user)
     return {"a_traiter": _a_traiter(db, user), "suivi": _suivi(db), "historique": historique(db)}

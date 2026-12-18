@@ -32,12 +32,12 @@ CHAMPS = {
         "is_civilisation_dirigeante": "Civilisation dirigeante", "dirigeante_civilisation_id": "Dirigée par",
     },
     "ville": {
-        "title": "Nom", "introduction": "Introduction", "description": "Description", "population": "Population",
+        "title": "Nom", "introduction": "Introduction", "description": "Description",
         "founded_date": "Date de fondation", "civilisation_id": "Civilisation", "dimension_id": "Dimension", "x": "X", "z": "Z",
         "is_capital": "Capitale", "is_public": "Visibilité",
     },
     "quartier": {
-        "title": "Nom", "description": "Description", "population": "Population", "founded_date": "Date de fondation",
+        "title": "Nom", "description": "Description", "founded_date": "Date de fondation",
         "ville_id": "Ville", "x": "X", "z": "Z", "is_public": "Visibilité",
     },
     "religion": {

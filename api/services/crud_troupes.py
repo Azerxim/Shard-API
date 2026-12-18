@@ -2,8 +2,9 @@
 Troupes des guerres : levées ville par ville, toujours sur un champ de bataille ou en mouvement.
 
 - Une civilisation engagée dans une guerre en cours lève des troupes dans ses villes (Fondateur ou Admin). Une ville
-  fournit au plus un soldat par habitant de sa population officielle (crud_population), toutes guerres en cours
-  et compagnies de mercenaires confondues : un soldat ne combat jamais en deux lieux à la fois (Codex, « Guerres & batailles »).
+  fournit au plus autant de soldats que ses UM retenues du score RP (score_rp.service.armee_ville : casernes, tours,
+  forteresses et leurs chaînes, plafonnées à 75 % des UC), toutes guerres en cours et compagnies de mercenaires
+  confondues : un soldat ne combat jamais en deux lieux à la fois (Codex, « Guerres & batailles »).
 - Une troupe mobilisée est soit sur un champ de bataille (une zone de conflit tracée pour la guerre), soit en
   mouvement, vers une zone de la guerre ou sans destination annoncée. Sans zone tracée, elle ne peut qu'être en mouvement.
 - Un déplacement public s'inscrit dans la chronologie de la guerre ; un déplacement secret ne laisse pas de trace
@@ -27,7 +28,8 @@ from fastapi import HTTPException
 from sqlmodel import Session, select
 
 from ..db import models, schemas
-from . import crud_conflits, crud_nettoyage, crud_notifications, crud_population
+from . import crud_conflits, crud_nettoyage, crud_notifications
+from .score_rp import service as score_rp
 from .crud import get_civilisation_by_id, get_ville_by_id, get_villes_by_civilisation_id
 
 POSITIONS = {"champ_de_bataille": "sur un champ de bataille", "en_mouvement": "en mouvement"}
@@ -66,8 +68,7 @@ def soldats_mobilises(db: Session, villeID: int, sauf_troupe: int | None = None,
 
 def levee_ville(db: Session, db_ville: models.Villes):
     # Armée autorisée d'une ville, soldats déjà mobilisés et soldats encore disponibles
-    population = crud_population.population_officielle(db, db_ville)
-    armee = population // crud_population.HABITANTS_PAR_SOLDAT
+    population, armee = score_rp.armee_ville(db, db_ville)
     mobilises = soldats_mobilises(db, db_ville.id)
     return {
         "id": db_ville.id, "title": db_ville.title, "population": population,
@@ -181,7 +182,7 @@ def _check_effectif(db: Session, db_ville: models.Villes | None, effectif: int |
         raise HTTPException(status_code=400, detail="Une troupe compte au moins un soldat")
     if db_ville is None:
         return effectif  # ville disparue : plus de population de référence, l'effectif ne peut que baisser (voir les appelants)
-    armee = crud_population.population_officielle(db, db_ville) // crud_population.HABITANTS_PAR_SOLDAT
+    _, armee = score_rp.armee_ville(db, db_ville)
     disponibles = armee - soldats_mobilises(db, db_ville.id, sauf_troupe=sauf_troupe, sauf_compagnie=sauf_compagnie)
     if effectif > disponibles:
         modification = sauf_troupe is not None or sauf_compagnie is not None
@@ -189,7 +190,7 @@ def _check_effectif(db: Session, db_ville: models.Villes | None, effectif: int |
         raise HTTPException(
             status_code=400,
             detail=f"{db_ville.title} ne peut fournir {combien} "
-                   f"(un pour {crud_population.HABITANTS_PAR_SOLDAT} habitants, guerres en cours et mercenaires déduits)",
+                   f"(ses unités militaires du score RP, guerres en cours et mercenaires déduits)",
         )
     return effectif
 

@@ -472,19 +472,6 @@ class PersonnageClasses(SQLModel, table=True):
     title: str
     description: str | None = Field(default=None)
 
-class PopulationAjustements(SQLModel, table=True):
-    # Écart motivé ajouté à la population mesurée d'une ville (voir services/crud_population.py)
-    id: int | None = Field(default=None, primary_key=True)
-    ville_id: int | None = Field(default=None, foreign_key="villes.id", index=True)
-    ecart: int  # positif (réfugiés, colons) ou négatif (épidémie, exode)
-    motif: str
-    status: str = Field(default="en_attente")  # en_attente, accepte, refuse, retire
-    demande_par: int | None = Field(default=None, foreign_key="users.id")
-    demande_at: dt.datetime = Field(default_factory=dt.datetime.now)
-    moderateur_id: int | None = Field(default=None, foreign_key="users.id")
-    decision_at: dt.datetime | None = Field(default=None)
-    decision_note: str | None = Field(default=None)
-
 class ActionsSecretes(SQLModel, table=True):
     # Action RP scellée à l'heure réelle du serveur, révélée plus tard (voir services/crud_actions.py)
     id: int | None = Field(default=None, primary_key=True)
@@ -987,6 +974,76 @@ class HistoriqueModifications(SQLModel, table=True):
     action: str = Field(default="modification")        # modification, frontieres, gouvernement, description
     champs: str = Field(default="[]")                  # JSON : [{ champ, label, avant, apres, format }]
     created_at: dt.datetime = Field(default_factory=dt.datetime.now, index=True)
+
+############### Score RP ####################
+# Règles : SCORE_RP.md et services/score_rp/catalogue.py ; calcul : services/score_rp/calcul.py (rien n'est stocké)
+
+class ScoreBatiments(SQLModel, table=True):
+    # Bâtiment déclaré par un joueur dans une ville ; un bâtiment à plusieurs fonctions = une ligne par fonction
+    id: int | None = Field(default=None, primary_key=True)
+    ville_id: int = Field(foreign_key="villes.id", index=True)
+    type: str                                           # clé de catalogue.BATIMENTS
+    nom: str                                            # libre : « La forge du Val »
+    lits: int | None = Field(default=None)              # logement seulement (maison < 6 lits, immeuble au-delà)
+    religion_id: int | None = Field(default=None, foreign_key="religions.id")  # bâtiment religieux seulement
+    animaux: str | None = Field(default=None)           # pâturage seulement, JSON : { "moutons": 6, "vaches": 4 }
+    interieur_remparts: bool | None = Field(default=None)  # si la ville a des remparts : protégé de l'occupation
+    # Occupation déclarée par l'attaquant d'une guerre en cours (lot 8) : 50 % des points, items à +1
+    occupe_par: int | None = Field(default=None, foreign_key="civilisations.id")
+    occupe_guerre_id: int | None = Field(default=None, foreign_key="guerres.id")
+    occupe_at: dt.datetime | None = Field(default=None)
+    created_by: int | None = Field(default=None, foreign_key="users.id")
+    created_at: dt.datetime = Field(default_factory=dt.datetime.now)
+    updated_at: dt.datetime = Field(default_factory=dt.datetime.now)
+
+class ScoreAlimentations(SQLModel, table=True):
+    # Une place de source utilisée par un bâtiment à bonus, pour un item brut (pour un pâturage : l'item choisi)
+    id: int | None = Field(default=None, primary_key=True)
+    source_id: int = Field(foreign_key="scorebatiments.id", index=True)
+    bonus_id: int = Field(foreign_key="scorebatiments.id", index=True)
+    item: str                                           # clé de catalogue.ITEMS_BRUTS
+    cession_id: int | None = Field(default=None, foreign_key="scorecessions.id")  # place achetée à une autre civilisation
+    created_at: dt.datetime = Field(default_factory=dt.datetime.now)
+
+class ScoreItems(SQLModel, table=True):
+    # Un item fini d'un producteur (bâtiment à bonus, ou spécial sans source) donné à un bâtiment renforcé
+    id: int | None = Field(default=None, primary_key=True)
+    producteur_id: int = Field(foreign_key="scorebatiments.id", index=True)
+    receveur_id: int = Field(foreign_key="scorebatiments.id", index=True)
+    cession_id: int | None = Field(default=None, foreign_key="scorecessions.id")  # bonus acheté à une autre civilisation
+    created_at: dt.datetime = Field(default_factory=dt.datetime.now)
+
+class ScoreConnexions(SQLModel, table=True):
+    # Route ou liaison maritime entre deux villes (lot 6) ; entre deux villes d'une même civilisation, leurs points
+    # s'additionnent ; entre deux civilisations, elle permet le commerce
+    id: int | None = Field(default=None, primary_key=True)
+    type: str = Field(default="route")                  # route ou maritime (catalogue.CONNEXIONS)
+    ville_a: int = Field(foreign_key="villes.id", index=True)
+    ville_b: int = Field(foreign_key="villes.id", index=True)
+    longueur: int | None = Field(default=None)          # blocs, indiqués par le joueur
+    relais: int | None = Field(default=0)               # relais sur la route : la distance repart de zéro à chacun
+    caravanier: bool | None = Field(default=False)      # route commerciale (commerce par terre)
+    bateau_a: bool | None = Field(default=False)        # liaison maritime : bateau au port de ville_a (envoi depuis a)
+    bateau_b: bool | None = Field(default=False)
+    status: str = Field(default="ouverte")              # proposee (entre civilisations), ouverte, coupee, occupee
+    occupe_par: int | None = Field(default=None, foreign_key="civilisations.id")
+    occupe_guerre_id: int | None = Field(default=None, foreign_key="guerres.id")
+    created_by: int | None = Field(default=None, foreign_key="users.id")
+    created_at: dt.datetime = Field(default_factory=dt.datetime.now)
+    updated_at: dt.datetime = Field(default_factory=dt.datetime.now)
+
+class ScoreCessions(SQLModel, table=True):
+    # Place de source (item brut) ou bonus inutilisé (item fini) cédé à une civilisation reliée, pour une durée RP (lot 7)
+    id: int | None = Field(default=None, primary_key=True)
+    cedant_id: int = Field(foreign_key="civilisations.id", index=True)
+    acheteur_id: int = Field(foreign_key="civilisations.id", index=True)
+    batiment_id: int = Field(foreign_key="scorebatiments.id", index=True)  # la source ou le producteur cédé
+    nombre: int = Field(default=1)                      # places ou items cédés
+    fin_rp: dt.date | None = Field(default=None)        # date RP de fin, fixée par le cédant
+    fin_at: dt.datetime | None = Field(default=None)    # même échéance en temps réel (services/temporalite.py)
+    status: str = Field(default="active")               # active, terminee, annulee
+    created_by: int | None = Field(default=None, foreign_key="users.id")
+    created_at: dt.datetime = Field(default_factory=dt.datetime.now)
 
 ############### Templates ####################
 

@@ -38,9 +38,7 @@ async def envoi_autorise(
 @router.post("/releves")
 def create_releve(payload: schemas.MondeReleveCreate, auteur: Annotated[str, Depends(envoi_autorise)], db: Session = Depends(get_db)):
     resultat = crud_monde.enregistrer_releve(db, payload)
-    populations = resultat["populations"]
-    text = (f"Le relevé du monde a été enregistré ({populations['villes']} ville(s) et "
-            f"{populations['quartiers']} quartier(s) mis à jour)")
+    text = "Le relevé du monde a été enregistré"
     return _json({'code': 200, 'text': text, 'auteur': auteur, **resultat})
 
 @router.get("/releves")

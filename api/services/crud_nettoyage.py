@@ -22,6 +22,9 @@ Ce module ne dépend que des modèles (crud, crud_conflits et crud_personnages p
 - Utilisateur : adhésions, comptes liés, sessions, personnages ; refusé tant qu'il est fondateur. Ses modifications
   restent dans l'historique des fiches, sous le nom qu'il avait.
 - Civilisation, ville, quartier, religion, commerce, alliance, personnage : historique des modifications (crud_historique).
+- Score RP : une ville emporte ses bâtiments (avec leurs alimentations, items donnés et cessions) et ses connexions ;
+  une religion supprimée laisse ses bâtiments religieux sans religion (ils ne comptent plus jusqu'au choix d'une
+  autre) ; une civilisation supprimée perd ses cessions et ses occupations.
 
 Guerres : une déclaration non validée dont un chef de camp disparaît est retirée ; une guerre commencée reste archivée
 (nom de l'entité conservé dans entity_title). En cours, un autre engagé du camp prend la tête, sinon la guerre se termine.
@@ -278,6 +281,10 @@ def detacher_ville(db: Session, villeID: int):
     for compagnie in _all(db, models.Mercenaires, models.Mercenaires.ville_id == villeID):
         compagnie.ville_id = None
         db.add(compagnie)
+    for batiment in _all(db, models.ScoreBatiments, models.ScoreBatiments.ville_id == villeID):
+        supprimer_batiment_score(db, batiment.id)
+    for connexion in _all(db, models.ScoreConnexions, (models.ScoreConnexions.ville_a == villeID) | (models.ScoreConnexions.ville_b == villeID)):
+        db.delete(connexion)
     vider_residence(db, "ville", villeID)
     supprimer_postes(db, "ville", villeID)
     supprimer_historique(db, "ville", villeID)
@@ -289,6 +296,9 @@ def detacher_religion(db: Session, religionID: int, title: str | None):
     for personnage in _all(db, models.Personnages, models.Personnages.religion_id == religionID):
         personnage.religion_id = None
         db.add(personnage)
+    for batiment in _all(db, models.ScoreBatiments, models.ScoreBatiments.religion_id == religionID):
+        batiment.religion_id = None
+        db.add(batiment)
     supprimer_historique(db, "religion", religionID)
 
 def detacher_civilisation(db: Session, civilisationID: int, title: str | None):
@@ -311,6 +321,73 @@ def detacher_civilisation(db: Session, civilisationID: int, title: str | None):
     supprimer_scrutins(db, "civilisation", civilisationID)
     supprimer_postes(db, "civilisation", civilisationID)
     supprimer_historique(db, "civilisation", civilisationID)
+    detacher_civilisation_score(db, civilisationID)
+
+#endregion
+#region Score RP
+
+def supprimer_batiment_score(db: Session, batimentID: int):
+    # Le bâtiment, ses places de source et items donnés ou reçus, et les cessions qui portent sur lui
+    S = models.ScoreAlimentations
+    for alimentation in _all(db, S, (S.source_id == batimentID) | (S.bonus_id == batimentID)):
+        db.delete(alimentation)
+    I = models.ScoreItems
+    for item in _all(db, I, (I.producteur_id == batimentID) | (I.receveur_id == batimentID)):
+        db.delete(item)
+    for cession in _all(db, models.ScoreCessions, models.ScoreCessions.batiment_id == batimentID):
+        supprimer_cession_score(db, cession.id)
+    batiment = db.get(models.ScoreBatiments, batimentID)
+    if batiment:
+        db.delete(batiment)
+
+def supprimer_cession_score(db: Session, cessionID: int):
+    # Ce que l'acheteur a branché grâce à la cession disparaît avec elle
+    for model in (models.ScoreAlimentations, models.ScoreItems):
+        for ligne in _all(db, model, model.cession_id == cessionID):
+            db.delete(ligne)
+    cession = db.get(models.ScoreCessions, cessionID)
+    if cession:
+        db.delete(cession)
+
+def detacher_civilisation_score(db: Session, civilisationID: int):
+    C = models.ScoreCessions
+    for cession in _all(db, C, (C.cedant_id == civilisationID) | (C.acheteur_id == civilisationID)):
+        supprimer_cession_score(db, cession.id)
+    for model in (models.ScoreBatiments, models.ScoreConnexions):
+        for ligne in _all(db, model, model.occupe_par == civilisationID):
+            ligne.occupe_par = ligne.occupe_guerre_id = None
+            if model is models.ScoreBatiments:
+                ligne.occupe_at = None
+            elif ligne.status == "occupee":
+                ligne.status = "ouverte"
+            db.add(ligne)
+
+def nettoyer_score_rp(db: Session) -> int:
+    # Rattrapage au démarrage : bâtiments sans ville, liens vers des bâtiments disparus, connexions sans ville
+    corrections = 0
+    exists = lambda model, ID: ID is not None and db.get(model, ID) is not None
+    for batiment in _all(db, models.ScoreBatiments):
+        if not exists(models.Villes, batiment.ville_id):
+            supprimer_batiment_score(db, batiment.id)
+            corrections += 1
+    db.flush()
+    for alimentation in _all(db, models.ScoreAlimentations):
+        if not exists(models.ScoreBatiments, alimentation.source_id) or not exists(models.ScoreBatiments, alimentation.bonus_id):
+            db.delete(alimentation)
+            corrections += 1
+    for item in _all(db, models.ScoreItems):
+        if not exists(models.ScoreBatiments, item.producteur_id) or not exists(models.ScoreBatiments, item.receveur_id):
+            db.delete(item)
+            corrections += 1
+    for connexion in _all(db, models.ScoreConnexions):
+        if not exists(models.Villes, connexion.ville_a) or not exists(models.Villes, connexion.ville_b):
+            db.delete(connexion)
+            corrections += 1
+    for cession in _all(db, models.ScoreCessions):
+        if not exists(models.ScoreBatiments, cession.batiment_id) or not exists(models.Civilisations, cession.cedant_id) or not exists(models.Civilisations, cession.acheteur_id):
+            supprimer_cession_score(db, cession.id)
+            corrections += 1
+    return corrections
 
 #endregion
 #region Utilisateurs
@@ -367,7 +444,7 @@ def detacher_utilisateur(db: Session, user: models.Users):
 
 def nettoyer_references_orphelines(db: Session):
     # Rattrape les suppressions faites avant ce module ; renvoie le nombre de corrections par catégorie
-    counts = {"personnages": 0, "messages": 0, "alliances": 0, "belligerants": 0, "articles": 0, "marches": 0, "fermes": 0, "livres": 0, "evenements": 0, "lignees": 0, "troupes": 0}
+    counts = {"personnages": 0, "messages": 0, "alliances": 0, "belligerants": 0, "articles": 0, "marches": 0, "fermes": 0, "livres": 0, "evenements": 0, "lignees": 0, "troupes": 0, "score_rp": 0}
     exists = lambda model, ID: ID is not None and db.get(model, ID) is not None
 
     for personnage in _all(db, models.Personnages):
@@ -505,6 +582,8 @@ def nettoyer_references_orphelines(db: Session):
     for entity_type, entity_id in orphelins:
         retirer_des_guerres(db, entity_type, entity_id, None)
         counts["belligerants"] += 1
+
+    counts["score_rp"] = nettoyer_score_rp(db)
 
     if any(counts.values()):
         db.commit()

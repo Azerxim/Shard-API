@@ -666,7 +666,7 @@ pas), et classe les articles en stock d'abord, puis du moins cher au plus cher �
 
 | Méthode | Chemin | Droits | Description |
 | --- | --- | --- | --- |
-| GET | `/tableau` | Modérateur RP | `{ a_traiter: { guerres, ajustements, fermes, pieges }, suivi: { guerres, fermes, actions_scellees }, historique }` ; `propre` marque une demande ou un piège du modérateur lui-même ; historique : 200 dernières décisions et lectures tracées |
+| GET | `/tableau` | Modérateur RP | `{ a_traiter: { guerres, fermes, pieges }, suivi: { guerres, fermes, actions_scellees }, historique }` ; `propre` marque une demande ou un piège du modérateur lui-même ; historique : 200 dernières décisions et lectures tracées |
 
 ### Notifications — `/api/notifications`
 
@@ -800,19 +800,25 @@ ville supprimée est simplement détachée.
 | PUT | `/faits/{FaitID}` | Modérateur RP | Mêmes champs |
 | DELETE | `/faits/{FaitID}` | Modérateur RP | Retire le fait et ses citations |
 
-### Population — `/api/population`
+### Score RP — `/api/score-rp`
 
 | Méthode | Chemin | Droits | Description |
 | --- | --- | --- | --- |
-| GET | `/ville/{VilleID}` | — | `{ mesuree, mesure: { releve_at, methode, rayon }, ajustements, en_attente, officielle }` |
-| GET | `/civilisation/{CivilisationID}` | — | `{ officielle, armee, habitants_par_soldat, villes }` (somme des villes, un soldat par habitant) |
-| GET | `/ajustements/en-attente` | Modérateur RP | Demandes à valider, avec leur ville |
-| POST | `/ajustements` | F/A de la civilisation | Demande `{ ville_id, ecart, motif }` (écart non nul, motif obligatoire) |
-| PUT | `/ajustements/{ID}/decision` | Modérateur RP, sauf le demandeur | `{ accepte, note? }` |
-| DELETE | `/ajustements/{ID}` | Demandeur (en attente) ou modérateur RP | Retire l'ajustement |
+| GET | `/catalogue` | — | Règles du score (types de bâtiments, items, limites, constantes) |
+| GET | `/ville/{VilleID}` | — (détails : membres et modération) | Bâtiments, score UC/UM/UR, inventaire et anomalies de la ville |
+| GET | `/civilisation/{CivilisationID}` | — | Totaux de la civilisation et tableau par ville |
+| GET | `/armees` | — | `{ id de ville: soldats }` des villes publiques des civilisations publiques (popups de Shard-Maps) |
+| POST | `/batiments` | Dirigeants de la civilisation, modérateurs RP, admins | Déclare `{ ville_id, type, nom, lits?, religion_id?, animaux?, interieur_remparts? }` |
+| PUT / DELETE | `/batiments/{ID}` | Idem | Modifie (ni type ni ville) ou supprime |
+| PUT | `/batiments/{ID}/sources` | Idem | `{ sources: [id…] }` |
+| PUT | `/batiments/{ID}/items` | Idem | `{ receveurs: [{ receveur_id, nombre }] }` |
 
-Population officielle d'une ville : `villes.population` (écrite par chaque relevé, modifiable directement par un
-administrateur seulement) + somme des écarts acceptés, jamais négative. Les ajustements sont supprimés avec la ville.
+La population d'une ville est la partie entière de ses UC (`villes.population`, recopiée après chaque déclaration et
+au démarrage) ; son armée, celle de ses UM retenues ; ses religions (`villesreligions`), les parts de ses UR. Les
+routes d'écriture `/religions/ville/{id}/…` répondent 400. Une ville ne devient capitale qu'avec un hôtel de ville
+ou une maison du conseil. L'ancienne population officielle (`/api/population`, écarts validés) est supprimée ; sa table
+`populationajustements` et ses notifications sont retirées au démarrage (`database.supprimer_ajustements_population`,
+après sauvegarde de la base).
 
 ### Actions secrètes — `/api/actions`
 
@@ -946,8 +952,8 @@ ceux d'une alliance, les gestionnaires de sa civilisation chef de file ; ceux d'
 | `lien` | Lien accepté ou refusé | Joueur qui l'avait demandé |
 | `lecture` | Lecture tracée d'une action scellée | Auteurs de l'action (déposant et gestionnaires de l'entité) |
 | `revelation` | Révélation d'une action | Ses auteurs (sauf celui qui la révèle), et les gestionnaires des belligérants de sa guerre |
-| `moderation` | Déclaration de guerre, ferme déclarée ou retouchée, ajustement de population, piège révélé | Modérateurs RP et administrateurs (l'auteur exclu) |
-| `decision` | Déclaration refusée, ferme validée ou à corriger, ajustement accepté ou refusé, piège jugé | Le demandeur (ou les auteurs de l'action) |
+| `moderation` | Déclaration de guerre, ferme déclarée ou retouchée, piège révélé | Modérateurs RP et administrateurs (l'auteur exclu) |
+| `decision` | Déclaration refusée, ferme validée ou à corriger, piège jugé | Le demandeur (ou les auteurs de l'action) |
 | `guerre` | Guerre validée, guerre terminée | Gestionnaires des belligérants engagés (et le déclarant à la validation) |
 | `evenement` | Événement du calendrier annulé | Joueurs inscrits |
 | `mercenaires` | Compagnie engagée / contrat rompu | Gestionnaires de la civilisation qui loue / de l'employeur |
@@ -1009,12 +1015,10 @@ Une notification lue est supprimée après 30 jours ; au-delà de 200 par joueur
 
 - Le calcul est fait par le générateur de cartes (`ShardUI-2-Maps/scripts/map-generator/world_stats.py`) ;
   l'API reçoit, complète et conserve.
-- À l'arrivée : totaux recalculés à partir des dimensions, population actuelle des villes et quartiers conservée dans
-  `population_declaree`, personnages domiciliés ajoutés, joueurs reliés à leur compte par l'UUID Minecraft.
-- Population mesurée : tous les lits des chunks dont au moins un bloc est dans le lieu, sans seuil de présence (les relevés envoyés avant
-  ce changement ne comptaient que les chunks fréquentés au moins `seuil_heures_lit` heures).
-- **La population mesurée remplace celle des villes et quartiers.** Les lieux d'une dimension absente du relevé ne
-  sont pas modifiés.
+- À l'arrivée : totaux recalculés à partir des dimensions, personnages domiciliés ajoutés, joueurs reliés à leur
+  compte par l'UUID Minecraft.
+- Le relevé ne compte plus les lits et ne modifie plus la population des villes et quartiers (elle vient du score
+  RP) ; les colonnes lits et population restent remplies pour les relevés envoyés avant le 18 décembre 2026.
 - Pseudos : compte Minecraft lié, sinon celui fourni par le relevé, sinon playerdb.co (en tâche de fond après
   l'envoi, ou à la demande).
 

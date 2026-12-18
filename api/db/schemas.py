@@ -552,17 +552,6 @@ class PersonnageMessageLink(BaseModel):
     message_id: str
     personnage_id: int
 
-############### Population ####################
-
-class PopulationAjustementCreate(EmptyStringAsNone):
-    ville_id: int
-    ecart: int                            # non nul : positif ou négatif
-    motif: str
-
-class PopulationAjustementDecision(EmptyStringAsNone):
-    accepte: bool
-    note: str | None = None
-
 ############### Catalogue des boutiques ####################
 
 class ArticleCreate(EmptyStringAsNone):
@@ -899,8 +888,6 @@ class MondeDimensionStat(BaseModel):
     chunks: int | None = None
     chunks_actifs: int | None = None
     heures_presence: float | None = None
-    lits: int | None = None
-    lits_actifs: int | None = None
     villageois: int | None = None
     entites: int | None = None
     regions: int | None = None
@@ -917,12 +904,9 @@ class MondeLieuStat(BaseModel):
     rayon: int | None = None
     x: int | None = None
     z: int | None = None
-    population: int | None = None
     chunks: int | None = None
     chunks_actifs: int | None = None
     heures_presence: float | None = None
-    lits: int | None = None
-    lits_actifs: int | None = None
     villageois: int | None = None
     joueurs_presents: int | None = None
     joueurs_residents: int | None = None
@@ -938,8 +922,6 @@ class MondeZoneStat(BaseModel):
     taille: int | None = None
     heures_presence: float | None = None
     chunks: int | None = None
-    lits: int | None = None
-    lits_actifs: int | None = None
     villageois: int | None = None
     joueurs: int | None = None
     lieu_type: str | None = None

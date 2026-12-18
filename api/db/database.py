@@ -132,6 +132,27 @@ def migrate_catalogue_prix_en_petits_tetras():
     else:
         print(f"Migration : {total} prix converti(s), mais la colonne prix n'a pas pu être retirée (elle n'est plus lue).")
 
+def supprimer_ajustements_population():
+    """
+    Population officielle supprimée le 18 décembre 2026 (la population d'une ville est ses UC du score RP) : la table
+    des ajustements de population et les notifications qui en parlaient disparaissent. Sauvegarde de la base avant.
+    Sans effet si déjà fait.
+    """
+    from sqlalchemy import inspect, text
+
+    if "populationajustements" not in inspect(engine).get_table_names():
+        return
+    print("Migration : suppression des ajustements de population (remplacés par le score RP)...")
+    if backup_database("suppression des ajustements de population") is None:
+        print("Migration annulée : sans sauvegarde, la table populationajustements est gardée (elle n'est plus lue).")
+        return
+    with engine.begin() as connection:
+        ajustements = connection.execute(text("SELECT COUNT(*) FROM populationajustements")).scalar() or 0
+        notifications = connection.execute(text(
+            "DELETE FROM notifications WHERE title LIKE 'Ajustement de population%'")).rowcount
+        connection.execute(text("DROP TABLE populationajustements"))
+    print(f"Migration terminée : {ajustements} ajustement(s) et {notifications} notification(s) supprimés.")
+
 # Un tetra d'avant la frappe valait un diamant ; un diamant se frappe en 8 tetras de 8 petits tetras
 PETITS_TETRAS_PAR_ANCIEN_TETRA = 8 * 8
 

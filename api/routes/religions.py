@@ -148,32 +148,22 @@ def delete_religion_from_quartier(current_user: Annotated[schemas.Users, Depends
     result = crud.delete_religion_from_quartier(db=db, user=current_user, quartierID=QuartierID, religionID=religionID)
     return JSONResponse(content=jsonable_encoder(result))
 
+# Religions d'une ville : calculées à partir de ses bâtiments religieux (score RP, services/score_rp/service.py :
+# influence = part des UR de la religion). Plus de saisie : ces trois routes répondent par une explication.
+MESSAGE_RELIGIONS_VILLE = ("Les religions d'une ville et leur influence se calculent à partir de ses bâtiments religieux "
+                           "(chapelles, temples, monastères…) : déclarez-les dans la section « Bâtiments et score » de la ville.")
+
 @router.post("/ville/{VilleID}/add", tags=["Religions"])
-def add_religion_to_ville(current_user: Annotated[schemas.Users, Depends(crud.secu_get_current_active_user)], VilleID: int, body: schemas.VillesReligionsUpdate, db: Session = Depends(get_db)):
-    return crud.add_religion_to_ville(
-        db=db,
-        user=current_user,
-        villeID=VilleID,
-        v_religionid=body.ReligionID,
-        influence=body.influence
-    )
+def add_religion_to_ville(current_user: Annotated[schemas.Users, Depends(crud.secu_get_current_active_user)], VilleID: int):
+    raise HTTPException(status_code=400, detail=MESSAGE_RELIGIONS_VILLE)
 
 @router.put("/ville/{VilleID}/update/influence", tags=["Religions"])
-def update_influence_of_religion_in_ville(current_user: Annotated[schemas.Users, Depends(crud.secu_get_current_active_user)], VilleID: int, body: schemas.VillesReligionsUpdate, db: Session = Depends(get_db)):
-    return crud.update_influence_of_religion_in_ville(
-        db=db,
-        user=current_user,
-        villeID=VilleID,
-        v_religionid=body.ReligionID,
-        influence=body.influence
-    )
+def update_influence_of_religion_in_ville(current_user: Annotated[schemas.Users, Depends(crud.secu_get_current_active_user)], VilleID: int):
+    raise HTTPException(status_code=400, detail=MESSAGE_RELIGIONS_VILLE)
 
 @router.delete("/ville/{VilleID}/delete/{religionID}", tags=["Religions"])
-def delete_religion_from_ville(current_user: Annotated[schemas.Users, Depends(crud.secu_get_current_active_user)], VilleID: int, religionID: int, db: Session = Depends(get_db)):
-    delete = crud.delete_religion_from_ville(db=db, user=current_user, villeID=VilleID, v_religionid=religionID)
-    if not delete:
-        raise HTTPException(status_code=400, detail=jsonable_encoder({'error': 400, 'text': f"Une erreur est survenue lors de la suppression de la religion de la ville"}))
-    return JSONResponse(content=jsonable_encoder({'error': 200, 'text': f"La religion a été supprimée de la ville"}))
+def delete_religion_from_ville(current_user: Annotated[schemas.Users, Depends(crud.secu_get_current_active_user)], VilleID: int, religionID: int):
+    raise HTTPException(status_code=400, detail=MESSAGE_RELIGIONS_VILLE)
 
 #endregion
 # -----------------------------------------------
