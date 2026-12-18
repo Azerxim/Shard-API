@@ -16,7 +16,9 @@ from api.routes.score_rp import router
 from api.services import crud
 
 
-class ScoreRpApiTest(unittest.TestCase):
+class BaseApi(unittest.TestCase):
+    """Base en mémoire : deux civilisations, trois villes, un dirigeant, un membre, un modérateur RP."""
+
     def setUp(self):
         self.engine = create_engine("sqlite://", connect_args={"check_same_thread": False}, poolclass=StaticPool)
         SQLModel.metadata.create_all(self.engine)
@@ -72,6 +74,7 @@ class ScoreRpApiTest(unittest.TestCase):
         self.assertEqual(r.status_code, 200, r.text)
         return next(b for b in reversed(r.json()["batiments"]) if b["nom"] == (nom or type_))["id"], r.json()
 
+class ScoreRpApiTest(BaseApi):
     # --- Droits et visibilité ---
 
     def test_seuls_les_dirigeants_et_les_moderateurs_declarent(self):
@@ -276,3 +279,121 @@ class ScoreRpApiTest(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class ConnexionsApiTest(BaseApi):
+    """Lot 6 : déclaration des routes et liaisons maritimes, proposition entre civilisations, coupure."""
+
+    def setUp(self):
+        super().setUp()
+        with Session(self.engine) as db:
+            voisin = models.Users(username="voisin", email="voisin@test", hashed_password="x")
+            db.add(voisin)
+            db.commit()
+            nuit = db.get(models.Villes, self.ids["etrangere"])
+            db.add(models.CivilisationMembers(user_id=voisin.id, civilisation_id=nuit.civilisation_id, role="Fondateur"))
+            for cle, x in (("ville", 0), ("privee", 300), ("etrangere", 800)):
+                v = db.get(models.Villes, self.ids[cle])
+                v.x, v.z = x, 0
+                db.add(v)
+            db.commit()
+            self.ids["user_voisin"] = voisin.id
+            self.ids["autre"] = nuit.civilisation_id
+
+    def relier(self, autre, qui="chef", depuis=None, **champs):
+        corps = {"ville_id": depuis or self.ids["ville"], "autre_ville_id": self.ids[autre], "type": "route", "longueur": 300, **champs}
+        return self.en(qui).post("/api/score-rp/connexions", json=corps)
+
+    def connexion(self, reponse, autre):
+        return next(c for c in reponse.json()["connexions"] if c["autre"]["id"] == self.ids[autre])
+
+    def test_route_interne_reunit_les_villes(self):
+        self.declarer("logement", "Maison", lits=8)
+        r = self.relier("privee")
+        self.assertEqual(r.status_code, 200, r.text)
+        c = self.connexion(r, "privee")
+        self.assertEqual((c["status"], c["relie"], c["entre_civilisations"]), ("ouverte", True, False))
+        self.assertEqual(sorted(v["id"] for v in r.json()["groupe"]["villes"]), sorted([self.ids["ville"], self.ids["privee"]]))
+        self.assertEqual(self.relier("privee").status_code, 400)   # déjà reliées
+        self.assertEqual(self.relier("privee", qui="membre").status_code, 403)
+
+    def test_route_longue_demande_un_cartographe(self):
+        r = self.relier("privee", longueur=900)
+        self.assertEqual(r.status_code, 400)
+        self.assertIn("cartographe", r.json()["detail"])
+        self.assertEqual(self.relier("privee", longueur=900, relais=1).status_code, 200)
+
+    def test_cartographe_necessaire_ne_se_supprime_pas(self):
+        cartographe, _ = self.declarer("cartographe", "Cartes")
+        self.assertEqual(self.relier("privee", longueur=900).status_code, 200)
+        r = self.en("chef").delete(f"/api/score-rp/batiments/{cartographe}")
+        self.assertEqual(r.status_code, 400)
+        self.assertIn("cartographe", r.json()["detail"])
+
+    def test_liaison_maritime_et_ports(self):
+        corps = {"type": "maritime", "bateau_a": True}
+        r = self.relier("privee", **corps)
+        self.assertEqual(r.status_code, 400)
+        self.assertIn("port", r.json()["detail"])
+        port, _ = self.declarer("port", "Port")
+        self.declarer("port", "Port du secret", ville=self.ids["privee"])
+        self.assertEqual(self.relier("privee", type="maritime").status_code, 400)   # sans bateau
+        self.assertEqual(self.relier("privee", **corps).status_code, 200)
+        self.assertEqual(self.en("chef").delete(f"/api/score-rp/batiments/{port}").status_code, 400)
+
+    def test_proposition_entre_civilisations(self):
+        r = self.relier("etrangere")
+        self.assertEqual(r.status_code, 200, r.text)
+        c = self.connexion(r, "etrangere")
+        self.assertEqual((c["status"], c["propose_par_nous"], c["peut_accepter"]), ("proposee", True, False))
+        with Session(self.engine) as db:
+            notes = db.exec(select(models.Notifications).where(models.Notifications.user_id == self.ids["user_voisin"])).all()
+            self.assertEqual(len(notes), 1)
+            self.assertIn("propose une connexion", notes[0].title)
+        nuit = self.en("voisin").get(f"/api/score-rp/ville/{self.ids['etrangere']}").json()
+        self.assertTrue(nuit["connexions"][0]["peut_accepter"])
+        self.assertEqual(self.en("chef").post(f"/api/score-rp/connexions/{c['id']}/accepter").status_code, 403)
+        r = self.en("voisin").post(f"/api/score-rp/connexions/{c['id']}/accepter?depuis={self.ids['etrangere']}")
+        self.assertEqual(r.status_code, 200, r.text)
+        self.assertEqual(r.json()["connexions"][0]["status"], "ouverte")
+        # Une connexion entre civilisations ne réunit pas leurs points
+        self.assertEqual(len(r.json()["groupe"]["villes"]), 1)
+
+    def test_proposition_refusee(self):
+        c = self.connexion(self.relier("etrangere"), "etrangere")
+        r = self.en("voisin").post(f"/api/score-rp/connexions/{c['id']}/refuser?depuis={self.ids['etrangere']}")
+        self.assertEqual(r.status_code, 200, r.text)
+        self.assertEqual(r.json()["connexions"], [])
+
+    def test_la_proposition_ne_se_voit_pas_de_l_exterieur(self):
+        self.relier("etrangere")
+        self.assertEqual(self.en("inconnu").get(f"/api/score-rp/ville/{self.ids['ville']}").json()["connexions"], [])
+
+    def test_seul_celui_qui_coupe_rouvre(self):
+        c = self.connexion(self.relier("etrangere"), "etrangere")
+        self.en("voisin").post(f"/api/score-rp/connexions/{c['id']}/accepter")
+        r = self.en("voisin").post(f"/api/score-rp/connexions/{c['id']}/couper?depuis={self.ids['etrangere']}")
+        self.assertEqual(r.status_code, 200, r.text)
+        self.assertTrue(r.json()["connexions"][0]["coupe_par_nous"])
+        self.assertEqual(self.en("chef").post(f"/api/score-rp/connexions/{c['id']}/rouvrir").status_code, 403)
+        self.assertEqual(self.en("voisin").post(f"/api/score-rp/connexions/{c['id']}/rouvrir").status_code, 200)
+
+    def test_coupure_interne_separe_les_villes(self):
+        self.declarer("logement", "Maison", lits=8)
+        c = self.connexion(self.relier("privee"), "privee")
+        r = self.en("chef").post(f"/api/score-rp/connexions/{c['id']}/couper")
+        self.assertEqual(r.json()["connexions"][0]["status"], "coupee")
+        self.assertEqual(len(r.json()["groupe"]["villes"]), 1)
+        r = self.en("chef").delete(f"/api/score-rp/connexions/{c['id']}")
+        self.assertEqual(r.status_code, 200)
+        self.assertEqual(r.json()["connexions"], [])
+
+    def test_destinations(self):
+        r = self.en("chef").get(f"/api/score-rp/connexions/destinations/{self.ids['ville']}")
+        self.assertEqual(r.status_code, 200, r.text)
+        villes = {v["id"]: v for v in r.json()["villes"]}
+        self.assertEqual(villes[self.ids["privee"]]["distance"], 300)
+        self.assertTrue(villes[self.ids["privee"]]["meme_civilisation"])
+        self.assertEqual(villes[self.ids["etrangere"]]["distance"], 800)
+        self.assertNotIn(self.ids["ville"], villes)
+        self.assertEqual(self.en("membre").get(f"/api/score-rp/connexions/destinations/{self.ids['ville']}").status_code, 403)

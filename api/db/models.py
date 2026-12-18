@@ -1026,6 +1026,8 @@ class ScoreConnexions(SQLModel, table=True):
     bateau_a: bool | None = Field(default=False)        # liaison maritime : bateau au port de ville_a (envoi depuis a)
     bateau_b: bool | None = Field(default=False)
     status: str = Field(default="ouverte")              # proposee (entre civilisations), ouverte, coupee, occupee
+    coupe_par: int | None = Field(default=None, foreign_key="civilisations.id")  # civilisation qui l'a coupée (elle seule la rouvre)
+    nom: str | None = Field(default=None)                # facultatif : « Route du sel »
     occupe_par: int | None = Field(default=None, foreign_key="civilisations.id")
     occupe_guerre_id: int | None = Field(default=None, foreign_key="guerres.id")
     created_by: int | None = Field(default=None, foreign_key="users.id")

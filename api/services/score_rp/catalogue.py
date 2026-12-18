@@ -28,6 +28,8 @@ ANIMAUX_MIN = 4                     # une espèce d'un pâturage compte à parti
 SEUIL_IMMEUBLE = 6                  # lits : maison en dessous, immeuble à partir de là
 PLAFOND_SOLDATS = 0.75              # UM au plus 75 % des UC (villes reliées additionnées)
 DISTANCE_SANS_CARTOGRAPHE = 500     # blocs ; au-delà, un cartographe dans l'une des deux villes
+LIAISONS_PAR_PHARE = 2              # liaisons maritimes en plus pour un port qui a son phare
+LONGUEUR_MAX = 100000               # blocs, garde-fou de saisie
 DUREE_ENTREPOT_JOURS_RP = 7         # items finis gardés par un entrepôt quand la ville est coupée (lot 9)
 
 UNITES = ("UC", "UM", "UR")
@@ -183,7 +185,7 @@ CONNEXIONS = {
     "route": {"label": "Route", "effet": f"Connecte deux villes ; {DISTANCE_SANS_CARTOGRAPHE} blocs sans cartographe."},
     "maritime": {"label": "Liaison maritime", "effet": "Relie deux ports ; un bateau par sens."},
 }
-ETATS_CONNEXION = ("ouverte", "coupee", "occupee")
+ETATS_CONNEXION = ("proposee", "ouverte", "coupee", "occupee")
 
 
 # ===== Fonctions =====
@@ -287,5 +289,6 @@ def catalogue_public() -> dict:
             "seuil_immeuble": SEUIL_IMMEUBLE,
             "plafond_soldats": PLAFOND_SOLDATS,
             "distance_sans_cartographe": DISTANCE_SANS_CARTOGRAPHE,
+            "liaisons_par_phare": LIAISONS_PAR_PHARE,
         },
     }

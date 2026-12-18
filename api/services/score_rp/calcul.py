@@ -8,7 +8,13 @@ est recalculé à chaque lecture.
 Déroulé de `calculer` :
 1. Bâtiments : type connu, champs requis, limites (1 par ville, 1 par civilisation, 1 phare par port). Un bâtiment en
    anomalie ne compte pas.
-2. Groupes de villes : villes d'une même civilisation reliées par des connexions ouvertes (une « composante ») ; les
+2. Connexions (lot 6) : type connu, deux villes différentes, une seule connexion d'un même type entre deux villes ;
+   route : au-delà de 500 blocs entre deux relais (longueur / (relais + 1)), un cartographe dans l'une des deux villes ;
+   liaison maritime : un port à chaque bout connu, au moins un bateau, et pas plus de liaisons que n'en permettent les
+   ports de la ville (1 par port, 2 de plus par phare). Une connexion en anomalie ne relie rien. Les règles qui portent
+   sur l'autre bout ne sont vérifiées que si sa ville est dans l'état (le service charge les deux civilisations pour
+   déclarer une connexion entre elles). Une connexion proposée compte dans les places des ports mais ne relie rien.
+   Groupes de villes : villes d'une même civilisation reliées par des connexions ouvertes (une « composante ») ; les
    composantes reliées par une connexion occupée forment un ensemble où elles se partagent 50 % de leurs points. Une
    connexion coupée ne relie rien. Les connexions entre civilisations ne forment pas de groupe (commerce, lot 7).
 3. Alimentations source → bâtiment à bonus : item brut compatible, places de la source (3, ou 2 pour un pâturage
@@ -64,7 +70,12 @@ class Connexion:
     id: int
     ville_a: int
     ville_b: int
-    etat: str = "ouverte"  # ouverte, coupee, occupee
+    etat: str = "ouverte"  # proposee (entre civilisations, pas encore acceptée), ouverte, coupee, occupee
+    type: str = "route"    # route ou maritime
+    longueur: int | None = None
+    relais: int = 0
+    bateau_a: bool = False
+    bateau_b: bool = False
 
 @dataclass
 class Etat:
@@ -122,11 +133,14 @@ class _Unions:
 
 # ===== Groupes de villes =====
 
-def groupes(etat: Etat):
+def groupes(etat: Etat, valides: set[int] | None = None):
     """(composante, ensemble) : ville -> plus petit identifiant de sa composante (connexions ouvertes) et de son
-    ensemble (connexions ouvertes ou occupées), entre villes d'une même civilisation."""
+    ensemble (connexions ouvertes ou occupées), entre villes d'une même civilisation. `valides` : identifiants des
+    connexions sans anomalie (toutes si None)."""
     composantes, ensembles = _Unions(etat.villes), _Unions(etat.villes)
     for connexion in etat.connexions:
+        if valides is not None and connexion.id not in valides:
+            continue
         a, b = connexion.ville_a, connexion.ville_b
         if a not in etat.villes or b not in etat.villes or etat.villes[a] != etat.villes[b]:
             continue
@@ -147,6 +161,62 @@ def relation(composante: dict, ensemble: dict, ville_a: int | None, ville_b: int
     if ensemble[ville_a] == ensemble[ville_b]:
         return "occupee"
     return None
+
+
+# ===== Connexions =====
+
+def capacite_maritime(actifs: dict, ville_id: int) -> int:
+    """Liaisons maritimes possibles depuis une ville : 1 par port, 2 de plus par phare (un phare par port)."""
+    ports = sum(1 for b in actifs.values() if b.ville_id == ville_id and b.type == "port")
+    phares = sum(1 for b in actifs.values() if b.ville_id == ville_id and b.type == "phare")
+    return ports + cat.LIAISONS_PAR_PHARE * min(phares, ports)
+
+def _connexions_valides(etat: Etat, actifs: dict, anomalie) -> set[int]:
+    def a_un(ville_id, type_):
+        return any(b.ville_id == ville_id and b.type == type_ for b in actifs.values())
+
+    valides, paires, liaisons = set(), set(), {}
+    for c in sorted(etat.connexions, key=lambda c: c.id):
+        nom = (cat.CONNEXIONS.get(c.type) or {}).get("label", c.type)
+        connues = [v for v in (c.ville_a, c.ville_b) if v in etat.villes]
+        if c.type not in cat.CONNEXIONS:
+            anomalie("connexion_type", f"Type de connexion inconnu : {c.type}.", connexion_id=c.id)
+            continue
+        if c.ville_a == c.ville_b:
+            anomalie("connexion_boucle", f"{nom} : une connexion relie deux villes différentes.", connexion_id=c.id)
+            continue
+        paire = (c.type, min(c.ville_a, c.ville_b), max(c.ville_a, c.ville_b))
+        if paire in paires:
+            anomalie("connexion_double", f"{nom} : ces deux villes sont déjà reliées ainsi.", connexion_id=c.id)
+            continue
+        if c.type == "route" and len(connues) == 2 and (c.longueur or 0) / ((c.relais or 0) + 1) > cat.DISTANCE_SANS_CARTOGRAPHE \
+                and not any(a_un(v, "cartographe") for v in connues):
+            anomalie("connexion_cartographe",
+                     f"Route de plus de {cat.DISTANCE_SANS_CARTOGRAPHE} blocs entre deux relais : il faut un cartographe dans l'une des deux villes.",
+                     connexion_id=c.id)
+            continue
+        if c.type == "maritime":
+            if len(connues) == 2 and (c.longueur or 0) > cat.DISTANCE_SANS_CARTOGRAPHE and not any(a_un(v, "cartographe") for v in connues):
+                anomalie("connexion_cartographe",
+                         f"Liaison maritime de plus de {cat.DISTANCE_SANS_CARTOGRAPHE} blocs : il faut un cartographe dans l'une des deux villes.",
+                         connexion_id=c.id)
+                continue
+            if any(not a_un(v, "port") for v in connues):
+                anomalie("connexion_port", "Liaison maritime : il faut un port dans les deux villes.", connexion_id=c.id)
+                continue
+            if not (c.bateau_a or c.bateau_b):
+                anomalie("connexion_bateau", "Liaison maritime : il faut un bateau dans au moins l'un des deux ports.", connexion_id=c.id)
+                continue
+            if any(liaisons.get(v, 0) >= capacite_maritime(actifs, v) for v in connues):
+                anomalie("connexion_ports_pleins",
+                         f"Liaison maritime : un port se connecte à un seul autre port, {cat.LIAISONS_PAR_PHARE} de plus avec un phare.",
+                         connexion_id=c.id)
+                continue
+            for v in connues:
+                liaisons[v] = liaisons.get(v, 0) + 1
+        paires.add(paire)
+        valides.add(c.id)
+    return valides
 
 
 # ===== Calcul =====
@@ -204,7 +274,9 @@ def calculer(etat: Etat) -> dict:
             anomalie("limite_port", "Phare : il en faut un port par phare dans la ville.", batiment_id=phare.id)
             del actifs[phare.id]
 
-    composante, ensemble = groupes(etat)
+    # --- 1 bis. Connexions ---
+    valides = _connexions_valides(etat, actifs, anomalie)
+    composante, ensemble = groupes(etat, valides)
 
     # --- 2. Alimentations ---
     places_prises: dict[int, int] = {}          # source -> alimentations déclarées valides
@@ -375,12 +447,15 @@ def calculer(etat: Etat) -> dict:
         "groupes": sortie_groupes,
         "civilisations": {civ_id: _sortie(total) for civ_id, total in civilisations.items()},
         "inventaire": {"places_libres": places_libres, "bonus_inutilises": bonus_inutilises},
+        "connexions": {c.id: {"valide": c.id in valides,
+                              "relie": c.id in valides and c.etat in ("ouverte", "occupee")} for c in etat.connexions},
         "anomalies": anomalies,
     }
 
 
 def _cle_anomalie(anomalie: dict) -> tuple:
-    return (anomalie["code"], anomalie.get("batiment_id"), anomalie.get("alimentation_id"), anomalie.get("item_id"))
+    return (anomalie["code"], anomalie.get("batiment_id"), anomalie.get("alimentation_id"), anomalie.get("item_id"),
+            anomalie.get("connexion_id"))
 
 def nouvelles_anomalies(avant: dict, apres: dict) -> list[dict]:
     """Anomalies de `apres` absentes de `avant` (deux résultats de `calculer`) : une modification qui en crée est refusée."""

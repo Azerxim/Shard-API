@@ -812,6 +812,15 @@ ville supprimée est simplement détachée.
 | PUT / DELETE | `/batiments/{ID}` | Idem | Modifie (ni type ni ville) ou supprime |
 | PUT | `/batiments/{ID}/sources` | Idem | `{ sources: [id…] }` |
 | PUT | `/batiments/{ID}/items` | Idem | `{ receveurs: [{ receveur_id, nombre }] }` |
+| GET | `/connexions/destinations/{VilleID}` | Dirigeants, modérateurs RP | Villes que l'on peut relier (même civilisation, villes publiques des autres), avec la distance |
+| POST | `/connexions` | Dirigeants de la ville `ville_id`, modérateurs RP | `{ ville_id, autre_ville_id, type: route\|maritime, nom?, longueur, relais?, caravanier?, bateau_a?, bateau_b? }` ; proposée si l'autre ville est d'une autre civilisation |
+| PUT / DELETE | `/connexions/{ID}` | Dirigeants des deux côtés, modérateurs RP | Modifie (ni type ni villes) ou supprime ; `?depuis=` : ville dont renvoyer le score |
+| POST | `/connexions/{ID}/accepter\|refuser` | Dirigeants de l'autre civilisation | Réponse à une proposition |
+| POST | `/connexions/{ID}/couper\|rouvrir` | Un des deux côtés ; seul celui qui a coupé rouvre | |
+
+Connexions (lot 6) : entre deux villes d'une même civilisation, une connexion ouverte et valide additionne leurs
+points ; entre deux civilisations, elle sert au commerce. Règles vérifiées aux deux bouts : cartographe au-delà de 500
+blocs entre deux relais, port à chaque bout et au moins un bateau, liaisons par ville limitées à `ports + 2 × phares`.
 
 La population d'une ville est la partie entière de ses UC (`villes.population`, recopiée après chaque déclaration et
 au démarrage) ; son armée, celle de ses UM retenues ; ses religions (`villesreligions`), les parts de ses UR. Les

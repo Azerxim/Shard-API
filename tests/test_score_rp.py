@@ -40,8 +40,8 @@ class Monde:
             ids.append(i.id)
         return ids
 
-    def connexion(self, a: int, b: int, etat: str = "ouverte") -> int:
-        c = Connexion(id=self._suivant(), ville_a=a, ville_b=b, etat=etat)
+    def connexion(self, a: int, b: int, etat: str = "ouverte", **champs) -> int:
+        c = Connexion(id=self._suivant(), ville_a=a, ville_b=b, etat=etat, **champs)
         self.etat.connexions.append(c)
         return c.id
 
@@ -394,6 +394,89 @@ class ConnexionsTest(unittest.TestCase):
         self.assertEqual(groupes[(1, 2)]["total"]["UC"], 17.5)   # 15 + 50 % de 5
         self.assertEqual(groupes[(3,)]["total"]["UC"], 12.5)     # 5 + 50 % de 15
         self.assertEqual(r["civilisations"][10]["UC"], 20)        # sans double compte
+
+
+class ReglesConnexionsTest(unittest.TestCase):
+    """Lot 6 : distance et cartographe, ports, phares, bateaux, doublons."""
+
+    def deux_villes(self):
+        m = Monde({1: 10, 2: 10})
+        m.bat(1, "logement", lits=8)   # 10 UC
+        return m
+
+    def relie(self, r, connexion_id):
+        return r["connexions"][connexion_id]["relie"]
+
+    def test_route_longue_sans_cartographe(self):
+        m = self.deux_villes()
+        c = m.connexion(1, 2, longueur=900)
+        r = m.calcul()
+        self.assertIn("connexion_cartographe", codes(r))
+        self.assertFalse(self.relie(r, c))
+        self.assertEqual(len(r["groupes"]), 2)   # la route invalide ne relie rien
+
+    def test_relais_et_cartographe(self):
+        m = self.deux_villes()
+        c = m.connexion(1, 2, longueur=900, relais=1)   # 450 blocs entre deux relais
+        self.assertTrue(self.relie(m.calcul(), c))
+        m = self.deux_villes()
+        m.bat(2, "cartographe")
+        c = m.connexion(1, 2, longueur=3000)
+        r = m.calcul()
+        self.assertEqual(codes(r), [])
+        self.assertEqual(len(r["groupes"]), 1)
+
+    def test_liaison_maritime(self):
+        m = self.deux_villes()
+        m.bat(1, "port")
+        c = m.connexion(1, 2, type="maritime", longueur=300, bateau_a=True)
+        self.assertIn("connexion_port", codes(m.calcul()))
+        m.bat(2, "port")
+        r = m.calcul()
+        self.assertTrue(self.relie(r, c))
+        self.assertEqual(r["groupes"][0]["villes"], [1, 2])
+
+    def test_bateau_obligatoire(self):
+        m = self.deux_villes()
+        m.bat(1, "port"), m.bat(2, "port")
+        m.connexion(1, 2, type="maritime", longueur=300)
+        self.assertIn("connexion_bateau", codes(m.calcul()))
+
+    def test_un_port_une_liaison_trois_avec_un_phare(self):
+        m = Monde({1: 10, 2: 10, 3: 10, 4: 10, 5: 10})
+        for v in range(1, 6):
+            m.bat(v, "port")
+        liaisons = [m.connexion(1, v, type="maritime", longueur=100, bateau_a=True) for v in (2, 3)]
+        r = m.calcul()
+        self.assertTrue(self.relie(r, liaisons[0]))
+        self.assertFalse(self.relie(r, liaisons[1]))
+        self.assertIn("connexion_ports_pleins", codes(r))
+        m.bat(1, "phare")   # 1 + 2 liaisons
+        liaisons += [m.connexion(1, v, type="maritime", longueur=100, bateau_a=True) for v in (4, 5)]
+        r = m.calcul()
+        self.assertEqual([self.relie(r, c) for c in liaisons], [True, True, True, False])
+        self.assertEqual(codes(r), ["connexion_ports_pleins"])
+
+    def test_doublon_et_boucle(self):
+        m = self.deux_villes()
+        m.connexion(1, 2)
+        m.connexion(2, 1)
+        m.connexion(1, 1)
+        self.assertEqual(sorted(codes(m.calcul())), ["connexion_boucle", "connexion_double"])
+
+    def test_proposee_ne_relie_pas(self):
+        m = self.deux_villes()
+        c = m.connexion(1, 2, "proposee")
+        r = m.calcul()
+        self.assertTrue(r["connexions"][c]["valide"])
+        self.assertFalse(self.relie(r, c))
+
+    def test_autre_bout_inconnu(self):
+        # Connexion vers une ville d'une autre civilisation non chargée : seul le bout connu est vérifié
+        m = Monde({1: 10})
+        m.bat(1, "port")
+        c = m.connexion(1, 99, type="maritime", longueur=5000, bateau_a=True)
+        self.assertTrue(m.calcul()["connexions"][c]["valide"])
 
 
 class PlafondSoldatsTest(unittest.TestCase):
