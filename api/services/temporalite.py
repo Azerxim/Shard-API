@@ -49,3 +49,32 @@ def date_rp_texte(date: dt.date | None) -> str | None:
     if not date:
         return None
     return f"{date.day}{'er' if date.day == 1 else ''} {MOIS[date.month - 1]} de l'an {date.year}"
+
+
+def jour_de_l_an_rp(date: dt.date) -> int:
+    """Rang du jour dans l'année RP (0 à 364) ; un 29 février compte comme le 28."""
+    return sum(JOURS_PAR_MOIS[:date.month - 1]) + min(date.day, JOURS_PAR_MOIS[date.month - 1]) - 1
+
+
+def instant_de_date_rp(date: dt.date) -> dt.datetime:
+    """Instant réel (heure locale du serveur, sans fuseau) où commence ce jour du RP ; l'inverse de date_rp_du_jour.
+    Sans « rp.debut » dans la configuration, minuit de cette date réelle."""
+    debut, ans_par_semaine = _reglage()
+    if debut is None:
+        return dt.datetime.combine(date, dt.time())
+    duree_an = 7 * 86400 / ans_par_semaine
+    secondes = (date.year - 1) * duree_an + jour_de_l_an_rp(date) / JOURS_PAR_AN * duree_an
+    return (debut + dt.timedelta(seconds=secondes)).astimezone().replace(tzinfo=None)
+
+
+def duree_jours_rp(jours: float) -> dt.timedelta:
+    """Durée réelle de quelques jours du RP (sans « rp.debut » : des jours réels)."""
+    debut, ans_par_semaine = _reglage()
+    duree_jour = 86400 if debut is None else 7 * 86400 / ans_par_semaine / JOURS_PAR_AN
+    return dt.timedelta(seconds=duree_jour * jours)
+
+def fin_de_jour_rp(date: dt.date) -> dt.datetime:
+    """Instant réel où se termine ce jour du RP (début du jour suivant)."""
+    debut, ans_par_semaine = _reglage()
+    duree_jour = 86400 if debut is None else 7 * 86400 / ans_par_semaine / JOURS_PAR_AN
+    return instant_de_date_rp(date) + dt.timedelta(seconds=duree_jour)

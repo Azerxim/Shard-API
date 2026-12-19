@@ -25,14 +25,16 @@ ITEMS_BRUTS_MAX_PAR_BONUS = 3       # sources d'un bâtiment à bonus
 ITEMS_FINIS_MAX_PAR_BATIMENT = 3    # items finis reçus par un bâtiment
 ITEMS_PAR_PRODUCTEUR_SANS_SOURCE = 1
 ANIMAUX_MIN = 4                     # une espèce d'un pâturage compte à partir de 4 animaux
-SEUIL_IMMEUBLE = 6                  # lits : maison en dessous, immeuble à partir de là
 PLAFOND_SOLDATS = 0.75              # UM au plus 75 % des UC (villes reliées additionnées)
 DISTANCE_SANS_CARTOGRAPHE = 500     # blocs ; au-delà, un cartographe dans l'une des deux villes
 LIAISONS_PAR_PHARE = 2              # liaisons maritimes en plus pour un port qui a son phare
 LONGUEUR_MAX = 100000               # blocs, garde-fou de saisie
 DUREE_ENTREPOT_JOURS_RP = 7         # items finis gardés par un entrepôt quand la ville est coupée (lot 9)
+MONUMENT_POINTS_MAX = 60            # total UC + UM + UR d'un monument proposé par un joueur (comme les monuments de base)
+PREFIXE_MONUMENT = "monument_"      # type d'un monument proposé et retenu : monument_<identifiant>
 
 UNITES = ("UC", "UM", "UR")
+LOGEMENTS = ("maison", "immeuble")  # ce que renforcent les items des logements
 
 CATEGORIES = {
     "source": "Sources",
@@ -64,13 +66,13 @@ ITEMS_BRUTS = {
 
 # Item fini : libellé, bâtiments qui le reçoivent (types), unité rapportée
 ITEMS_FINIS = {
-    "pain": {"label": "Pain", "donne_a": ("logement",), "unite": "UC"},
-    "biere": {"label": "Bière", "donne_a": ("logement",), "unite": "UC"},
-    "viande": {"label": "Viande", "donne_a": ("logement",), "unite": "UC"},
-    "cuir": {"label": "Cuir", "donne_a": ("logement",), "unite": "UC"},
-    "etoffe": {"label": "Étoffe", "donne_a": ("logement",), "unite": "UC"},
-    "meubles": {"label": "Meubles", "donne_a": ("logement",), "unite": "UC"},
-    "salaisons": {"label": "Salaisons", "donne_a": ("logement",), "unite": "UC"},
+    "pain": {"label": "Pain", "donne_a": LOGEMENTS, "unite": "UC"},
+    "biere": {"label": "Bière", "donne_a": LOGEMENTS, "unite": "UC"},
+    "viande": {"label": "Viande", "donne_a": LOGEMENTS, "unite": "UC"},
+    "cuir": {"label": "Cuir", "donne_a": LOGEMENTS, "unite": "UC"},
+    "etoffe": {"label": "Étoffe", "donne_a": LOGEMENTS, "unite": "UC"},
+    "meubles": {"label": "Meubles", "donne_a": LOGEMENTS, "unite": "UC"},
+    "salaisons": {"label": "Salaisons", "donne_a": LOGEMENTS, "unite": "UC"},
     "armes": {"label": "Armes", "donne_a": ("caserne",), "unite": "UM"},
     "montures": {"label": "Montures", "donne_a": ("caserne",), "unite": "UM"},
     "arcs": {"label": "Arcs", "donne_a": ("tour",), "unite": "UM"},
@@ -79,9 +81,9 @@ ITEMS_FINIS = {
     "vin": {"label": "Vin", "donne_a": ("monastere",), "unite": "UR"},
     "encens": {"label": "Encens", "donne_a": ("temple", "cathedrale"), "unite": "UR"},
     # Items sans source
-    "savoir": {"label": "Savoir", "donne_a": ("logement",), "unite": "UC"},
-    "soins": {"label": "Soins", "donne_a": ("logement",), "unite": "UC"},
-    "administration": {"label": "Administration", "donne_a": ("logement",), "unite": "UC"},
+    "savoir": {"label": "Savoir", "donne_a": LOGEMENTS, "unite": "UC"},
+    "soins": {"label": "Soins", "donne_a": LOGEMENTS, "unite": "UC"},
+    "administration": {"label": "Administration", "donne_a": LOGEMENTS, "unite": "UC"},
     "entrainement": {"label": "Entraînement", "donne_a": ("caserne",), "unite": "UM"},
 }
 
@@ -98,7 +100,7 @@ ESPECES = {
 # Clés d'un type :
 #   label, categorie, points {UC, UM, UR} (base), limite ("ville", "civilisation" ou "port" : un par port de la ville),
 #   produit (source : items bruts ; pâturage : selon ses espèces), accepte (bonus : items bruts), item (bonus ou spécial
-#   sans source : item fini produit), champs (lits, religion, animaux), effet (texte des effets sans calcul)
+#   sans source : item fini produit), champs (religion, animaux), effet (texte des effets sans calcul)
 
 BATIMENTS = {
     # --- Sources ---
@@ -113,8 +115,9 @@ BATIMENTS = {
     "jardin_simples": {"label": "Jardin de simples", "categorie": "source", "produit": ("simples",)},
 
     # --- Civils ---
-    # Maison (moins de 6 lits) ou immeuble (6 ou plus) : un seul type, voir points_logement
-    "logement": {"label": "Logement", "categorie": "civil", "points": {"UC": 5}, "champs": ("lits",)},
+    # Logements : le joueur choisit maison ou immeuble (les lits ne se comptent pas)
+    "maison": {"label": "Maison", "categorie": "civil", "points": {"UC": 5}},
+    "immeuble": {"label": "Immeuble", "categorie": "civil", "points": {"UC": 10}},
 
     # --- Militaires ---
     "caserne": {"label": "Caserne", "categorie": "militaire", "points": {"UM": 5}},
@@ -193,16 +196,7 @@ ETATS_CONNEXION = ("proposee", "ouverte", "coupee", "occupee")
 def batiment(type_: str) -> dict | None:
     return BATIMENTS.get(type_)
 
-def points_logement(lits: int | None) -> int:
-    # Maison : moins de 6 lits, 5 UC ; immeuble : 6 lits ou plus, 10 UC
-    return 10 if (lits or 0) >= SEUIL_IMMEUBLE else 5
-
-def label_logement(lits: int | None) -> str:
-    return "Immeuble" if (lits or 0) >= SEUIL_IMMEUBLE else "Maison"
-
-def points_base(type_: str, lits: int | None = None) -> dict:
-    if type_ == "logement":
-        return {"UC": points_logement(lits)}
+def points_base(type_: str) -> dict:
     return dict((BATIMENTS.get(type_) or {}).get("points") or {})
 
 def especes_valides(animaux: dict | None) -> list[str]:
@@ -246,6 +240,30 @@ def receveurs() -> set[str]:
     # Types qui peuvent recevoir des items finis
     return {cible for item in ITEMS_FINIS.values() for cible in item["donne_a"]}
 
+def lire_points(texte) -> dict:
+    """Points d'un monument proposé, rangés en JSON dans la table : { "UC": 30 }."""
+    import json
+    try:
+        valeur = json.loads(texte or "{}") if isinstance(texte, str) else dict(texte or {})
+    except (TypeError, ValueError):
+        return {}
+    return valeur if isinstance(valeur, dict) else {}
+
+def enregistrer_monuments(monuments) -> None:
+    """Monuments proposés par les joueurs et retenus par les modérateurs RP (table scoremonuments) : ils s'ajoutent à
+    BATIMENTS pour tout le monde, sous le type monument_<id>. Appelé avant chaque lecture du catalogue ou calcul
+    (score_rp/monuments.rafraichir) ; les anciens sont d'abord retirés (un monument retiré disparaît de la liste)."""
+    # Un nouveau dictionnaire remplace l'ancien d'un coup : une requête qui parcourt BATIMENTS en même temps garde le sien
+    global BATIMENTS
+    proposes = {}
+    for m in monuments:
+        points = {u: int(v) for u, v in lire_points(m.points).items() if u in UNITES and int(v or 0) > 0}
+        proposes[f"{PREFIXE_MONUMENT}{m.id}"] = {"label": m.title, "categorie": "monument", "points": points,
+                                                  "limite": "civilisation", "effet": m.description or None, "propose": True}
+    actuels = {cle: info for cle, info in BATIMENTS.items() if cle.startswith(PREFIXE_MONUMENT)}
+    if proposes != actuels:
+        BATIMENTS = {**{cle: info for cle, info in BATIMENTS.items() if not cle.startswith(PREFIXE_MONUMENT)}, **proposes}
+
 def catalogue_public() -> dict:
     """Le catalogue tel que le site le lit (GET /api/score-rp/catalogue)."""
     batiments = []
@@ -255,7 +273,7 @@ def catalogue_public() -> dict:
             "type": cle,
             "label": info["label"],
             "categorie": info["categorie"],
-            "points": points_base(cle) if cle != "logement" else {"UC": None},
+            "points": points_base(cle),
             "limite": info.get("limite"),
             "produit": list(info.get("produit") or ()),
             "accepte": list(info.get("accepte") or ()),
@@ -264,14 +282,11 @@ def catalogue_public() -> dict:
             "sans_source": produit_sans_source(cle),
             "champs": list(info.get("champs") or ()),
             "effet": info.get("effet"),
+            "propose": bool(info.get("propose")),
         })
     return {
         "categories": CATEGORIES,
         "batiments": batiments,
-        "logements": [
-            {"label": "Maison", "lits_max": SEUIL_IMMEUBLE - 1, "points": {"UC": points_logement(1)}},
-            {"label": "Immeuble", "lits_min": SEUIL_IMMEUBLE, "points": {"UC": points_logement(SEUIL_IMMEUBLE)}},
-        ],
         "items_bruts": [{"item": cle, "label": label} for cle, label in ITEMS_BRUTS.items()],
         "items_finis": [{"item": cle, "label": info["label"], "donne_a": list(info["donne_a"]), "unite": info["unite"]}
                         for cle, info in ITEMS_FINIS.items()],
@@ -286,7 +301,6 @@ def catalogue_public() -> dict:
             "items_bruts_max_par_bonus": ITEMS_BRUTS_MAX_PAR_BONUS,
             "items_finis_max_par_batiment": ITEMS_FINIS_MAX_PAR_BATIMENT,
             "animaux_min": ANIMAUX_MIN,
-            "seuil_immeuble": SEUIL_IMMEUBLE,
             "plafond_soldats": PLAFOND_SOLDATS,
             "distance_sans_cartographe": DISTANCE_SANS_CARTOGRAPHE,
             "liaisons_par_phare": LIAISONS_PAR_PHARE,

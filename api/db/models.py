@@ -984,7 +984,7 @@ class ScoreBatiments(SQLModel, table=True):
     ville_id: int = Field(foreign_key="villes.id", index=True)
     type: str                                           # clé de catalogue.BATIMENTS
     nom: str                                            # libre : « La forge du Val »
-    lits: int | None = Field(default=None)              # logement seulement (maison < 6 lits, immeuble au-delà)
+    lits: int | None = Field(default=None)              # plus lu : maison et immeuble sont deux types (2026-12-19)
     religion_id: int | None = Field(default=None, foreign_key="religions.id")  # bâtiment religieux seulement
     animaux: str | None = Field(default=None)           # pâturage seulement, JSON : { "moutons": 6, "vaches": 4 }
     interieur_remparts: bool | None = Field(default=None)  # si la ville a des remparts : protégé de l'occupation
@@ -1027,12 +1027,28 @@ class ScoreConnexions(SQLModel, table=True):
     bateau_b: bool | None = Field(default=False)
     status: str = Field(default="ouverte")              # proposee (entre civilisations), ouverte, coupee, occupee
     coupe_par: int | None = Field(default=None, foreign_key="civilisations.id")  # civilisation qui l'a coupée (elle seule la rouvre)
+    coupe_at: dt.datetime | None = Field(default=None)  # quand : un entrepôt garde les items qui passaient par là (lot 9)
     nom: str | None = Field(default=None)                # facultatif : « Route du sel »
     occupe_par: int | None = Field(default=None, foreign_key="civilisations.id")
     occupe_guerre_id: int | None = Field(default=None, foreign_key="guerres.id")
     created_by: int | None = Field(default=None, foreign_key="users.id")
     created_at: dt.datetime = Field(default_factory=dt.datetime.now)
     updated_at: dt.datetime = Field(default_factory=dt.datetime.now)
+
+class ScoreMonuments(SQLModel, table=True):
+    # Monument proposé par un joueur (lot 9) ; retenu par un modérateur RP, il s'ajoute au catalogue pour tout le monde
+    # sous le type monument_<id> (score_rp/monuments.py)
+    id: int | None = Field(default=None, primary_key=True)
+    title: str
+    description: str | None = Field(default=None)       # ce qu'il est, en RP ; affiché comme son effet
+    points: str = Field(default="{}")                   # JSON : { "UC": 30, "UR": 30 }, 60 au plus en tout
+    civilisation_id: int | None = Field(default=None, foreign_key="civilisations.id")  # au nom de qui il est proposé
+    status: str = Field(default="proposee")              # proposee, retenu, refuse
+    motif: str | None = Field(default=None)              # explication de la modération
+    created_by: int | None = Field(default=None, foreign_key="users.id")
+    created_at: dt.datetime = Field(default_factory=dt.datetime.now)
+    moderator_id: int | None = Field(default=None, foreign_key="users.id")
+    decided_at: dt.datetime | None = Field(default=None)
 
 class ScoreCessions(SQLModel, table=True):
     # Place de source (item brut) ou bonus inutilisé (item fini) cédé à une civilisation reliée, pour une durée RP (lot 7)
@@ -1046,6 +1062,33 @@ class ScoreCessions(SQLModel, table=True):
     status: str = Field(default="active")               # active, terminee, annulee
     created_by: int | None = Field(default=None, foreign_key="users.id")
     created_at: dt.datetime = Field(default_factory=dt.datetime.now)
+
+class ScoreOccupations(SQLModel, table=True):
+    # Occupation d'un bâtiment ou d'une connexion pendant une guerre (lot 8) : déclarée par une civilisation engagée,
+    # reprise par la civilisation propriétaire, contestée par l'occupant, tranchée par un modérateur RP. Tant qu'elle
+    # est active, le bâtiment (occupe_par) ou la connexion (status « occupee ») en porte la marque pour le calcul.
+    id: int | None = Field(default=None, primary_key=True)
+    guerre_id: int = Field(foreign_key="guerres.id", index=True)
+    occupant_id: int = Field(foreign_key="civilisations.id", index=True)
+    proprietaire_id: int = Field(foreign_key="civilisations.id", index=True)  # civilisation ennemie visée
+    batiment_id: int | None = Field(default=None, foreign_key="scorebatiments.id", index=True)
+    connexion_id: int | None = Field(default=None, foreign_key="scoreconnexions.id", index=True)
+    cible_titre: str | None = Field(default=None)           # nom gardé pour la chronologie si la cible disparaît
+    status: str = Field(default="active")                   # active, reprise, contestee, levee
+    date_rp: dt.date | None = Field(default=None)           # date RP de la déclaration
+    declared_by: int | None = Field(default=None, foreign_key="users.id")
+    declared_at: dt.datetime = Field(default_factory=dt.datetime.now)
+    reprise_by: int | None = Field(default=None, foreign_key="users.id")
+    reprise_at: dt.datetime | None = Field(default=None)
+    contestation: str | None = Field(default=None)          # motif de l'occupant
+    contestee_by: int | None = Field(default=None, foreign_key="users.id")
+    contestee_at: dt.datetime | None = Field(default=None)
+    decision: str | None = Field(default=None)              # occupant ou proprietaire (modérateur RP)
+    decision_note: str | None = Field(default=None)
+    moderator_id: int | None = Field(default=None, foreign_key="users.id")
+    decided_at: dt.datetime | None = Field(default=None)
+    levee_at: dt.datetime | None = Field(default=None)
+    levee_raison: str | None = Field(default=None)          # levée par l'occupant, fin de la guerre, retrait…
 
 ############### Templates ####################
 

@@ -153,6 +153,22 @@ def supprimer_ajustements_population():
         connection.execute(text("DROP TABLE populationajustements"))
     print(f"Migration terminée : {ajustements} ajustement(s) et {notifications} notification(s) supprimés.")
 
+def separer_logements():
+    """
+    Lits retirés du score RP le 19 décembre 2026 : l'ancien type « logement » (maison sous 6 lits, immeuble au-delà)
+    devient « maison » ou « immeuble » selon ses lits, qui ne sont plus gardés. Sans effet si déjà fait.
+    """
+    from sqlalchemy import inspect, text
+
+    if "scorebatiments" not in inspect(engine).get_table_names():
+        return
+    with engine.begin() as connection:
+        nombre = connection.execute(text(
+            "UPDATE scorebatiments SET type = CASE WHEN COALESCE(lits, 0) >= 6 THEN 'immeuble' ELSE 'maison' END, lits = NULL "
+            "WHERE type = 'logement'")).rowcount
+    if nombre:
+        print(f"Migration : {nombre} logement(s) du score RP rangés en maisons et immeubles (lits retirés).")
+
 # Un tetra d'avant la frappe valait un diamant ; un diamant se frappe en 8 tetras de 8 petits tetras
 PETITS_TETRAS_PAR_ANCIEN_TETRA = 8 * 8
 

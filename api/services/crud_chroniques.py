@@ -1,7 +1,7 @@
 """
 Chroniques de Tetrago : frise de l'histoire du monde, remplie toute seule à partir des données du site.
 
-- Fondations des civilisations, villes, religions et commerces publics ; alliances conclues ; débuts et fins des
+- Fondations des civilisations, villes, religions et commerces publics, monuments du score RP (lot 9) ; alliances conclues ; débuts et fins des
   guerres validées, batailles, sièges et traités de leur chronologie ; lignées : fondation des maisons nobles,
   naissances et morts de leurs membres, mariages (crud_lignees) ; élections closes sur un élu (crud_elections) ;
   parutions des livres et premiers numéros des journaux publics, à leur date RP de publication (une fois atteinte).
@@ -57,6 +57,26 @@ def _fondations(db: Session):
         if _public(commerce) and commerce.created_at:
             entrees.append(_entree(f"commerce-{commerce.id}", "fondations", commerce.created_at, f"Ouverture : {commerce.title}",
                                    f"/commerce/{commerce.id}", "Commerce", commerce.date_founded))
+    entrees += _monuments(db, civilisations)
+    return entrees
+
+def _monuments(db: Session, civilisations: dict):
+    # Monuments du score RP déclarés dans une ville publique d'une civilisation publique, au jour RP de leur déclaration
+    from . import temporalite
+    from .score_rp import catalogue as cat
+    from .score_rp import service as score_rp
+    score_rp.rafraichir_monuments(db)
+    types = [cle for cle, info in cat.BATIMENTS.items() if info["categorie"] == "monument"]
+    villes = {v.id: v for v in db.exec(select(models.Villes)).all()}
+    entrees = []
+    for b in db.exec(select(models.ScoreBatiments).where(models.ScoreBatiments.type.in_(types))).all():
+        ville = villes.get(b.ville_id)
+        civ = civilisations.get(ville.civilisation_id) if ville else None
+        if not (_public(ville) and _public(civ) and b.created_at):
+            continue
+        entrees.append(_entree(f"monument-{b.id}", "fondations", b.created_at, f"Monument : {b.nom}",
+                               f"/civilisation/{civ.id}/ville/{ville.id}", f"{score_rp.label_batiment(b)} à {ville.title} ({civ.title})",
+                               temporalite.date_rp_du_jour(b.created_at.astimezone())))
     return entrees
 
 def _alliances(db: Session):

@@ -678,9 +678,11 @@ def terminer_guerre(db: Session, user: schemas.Users, ID: int, v_fin: schemas.Gu
         db_guerre.moderator_id = user.id
     _add_evenement(db, ID, "fin", f"Fin de la guerre : {db_guerre.issue}", date_rp=db_guerre.date_fin, user=user)
     crud_nettoyage.demobiliser_troupes(db, ID)
+    occupees = crud_nettoyage.lever_occupations(db, ID)  # les occupations du score RP tombent avec la guerre
     db.add(db_guerre)
     db.commit()
     db.refresh(db_guerre)
+    _resynchroniser_score(db, occupees)
     _annoncer(db_guerre, "🏳️ Fin de guerre", f"**{db_guerre.title}** est terminée : {db_guerre.issue}", [
         annonces.champ("Du", date_rp_texte(db_guerre.date_debut)),
         annonces.champ("Au", date_rp_texte(db_guerre.date_fin)),
@@ -790,9 +792,20 @@ def retirer_belligerant(db: Session, user: schemas.Users, ID: int, belligerantID
         titre = _entity_summary(db, b.entity_type, b.entity_id, b.entity_title)["title"]
         _add_evenement(db, ID, "retrait", f"{titre} quitte le camp {CAMP_NAMES.get(b.camp, b.camp)}", camp=b.camp, user=user)
         crud_nettoyage.demobiliser_troupes(db, ID, b.entity_type, b.entity_id)
+    occupees = crud_nettoyage.lever_occupations(db, ID, b.entity_id, "retrait de la guerre") \
+        if b.status == "engage" and b.entity_type == "civilisation" else set()
     db.delete(b)
     db.commit()
+    _resynchroniser_score(db, occupees)
     return guerre_infos(db, db_guerre)
+
+def _resynchroniser_score(db: Session, civilisations):
+    # Population et religions des civilisations dont des bâtiments ou des connexions ne sont plus occupés
+    if not civilisations:
+        return
+    from .score_rp import service as score_rp  # import local : le score RP importe ce module
+    for civilisationID in civilisations:
+        score_rp.synchroniser(db, civilisationID)
 
 #endregion
 #region Chronologie et zones de conflit

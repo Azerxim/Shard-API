@@ -8,7 +8,7 @@ import json
 import unittest
 
 from api.services.score_rp import catalogue as cat
-from api.services.score_rp.calcul import Alimentation, Batiment, Connexion, Etat, ItemDonne, calculer, nouvelles_anomalies
+from api.services.score_rp.calcul import Alimentation, Batiment, Cession, Connexion, Etat, ItemDonne, calculer, nouvelles_anomalies
 
 
 class Monde:
@@ -27,15 +27,15 @@ class Monde:
         self.etat.batiments.append(b)
         return b.id
 
-    def alim(self, source_id: int, bonus_id: int, item: str) -> int:
-        a = Alimentation(id=self._suivant(), source_id=source_id, bonus_id=bonus_id, item=item)
+    def alim(self, source_id: int, bonus_id: int, item: str, cession_id: int | None = None) -> int:
+        a = Alimentation(id=self._suivant(), source_id=source_id, bonus_id=bonus_id, item=item, cession_id=cession_id)
         self.etat.alimentations.append(a)
         return a.id
 
-    def item(self, producteur_id: int, receveur_id: int, fois: int = 1) -> list[int]:
+    def item(self, producteur_id: int, receveur_id: int, fois: int = 1, cession_id: int | None = None) -> list[int]:
         ids = []
         for _ in range(fois):
-            i = ItemDonne(id=self._suivant(), producteur_id=producteur_id, receveur_id=receveur_id)
+            i = ItemDonne(id=self._suivant(), producteur_id=producteur_id, receveur_id=receveur_id, cession_id=cession_id)
             self.etat.items.append(i)
             ids.append(i.id)
         return ids
@@ -43,6 +43,11 @@ class Monde:
     def connexion(self, a: int, b: int, etat: str = "ouverte", **champs) -> int:
         c = Connexion(id=self._suivant(), ville_a=a, ville_b=b, etat=etat, **champs)
         self.etat.connexions.append(c)
+        return c.id
+
+    def ceder(self, cedant: int, acheteur: int, batiment_id: int, nombre: int = 1) -> int:
+        c = Cession(id=self._suivant(), cedant_id=cedant, acheteur_id=acheteur, batiment_id=batiment_id, nombre=nombre)
+        self.etat.cessions.append(c)
         return c.id
 
     def occuper(self, batiment_id: int):
@@ -84,20 +89,21 @@ class CatalogueTest(unittest.TestCase):
 class LogementsTest(unittest.TestCase):
     def test_maison_et_immeuble(self):
         m = Monde()
-        maison = m.bat(1, "logement", lits=5)
-        immeuble = m.bat(1, "logement", lits=6)
+        maison = m.bat(1, "maison")
+        immeuble = m.bat(1, "immeuble")
         r = m.calcul()
         self.assertEqual(r["batiments"][maison]["points"]["UC"], 5)
-        self.assertEqual(r["batiments"][maison]["label_logement"], "Maison")
         self.assertEqual(r["batiments"][immeuble]["points"]["UC"], 10)
         self.assertEqual(r["villes"][1]["UC"], 15)
 
-    def test_logement_sans_lit(self):
+    def test_les_items_des_logements_vont_aux_deux(self):
         m = Monde()
-        m.bat(1, "logement", lits=0)
+        bibliotheque, maison, immeuble = m.bat(1, "bibliotheque"), m.bat(1, "maison"), m.bat(1, "immeuble")
+        m.item(bibliotheque, immeuble)
         r = m.calcul()
-        self.assertEqual(codes(r), ["lits"])
-        self.assertEqual(r["villes"][1]["UC"], 0)
+        self.assertEqual(codes(r), [])
+        self.assertEqual(r["batiments"][immeuble]["points"]["UC"], 10 + cat.POINTS_PAR_ITEM)
+        self.assertIn("maison", cat.ITEMS_FINIS["pain"]["donne_a"])
 
 
 class ChainesTest(unittest.TestCase):
@@ -289,7 +295,7 @@ class SansSourceTest(unittest.TestCase):
         m = Monde()
         hotel = m.bat(1, "hotel_de_ville")
         arene = m.bat(1, "arene")
-        maison = m.bat(1, "logement", lits=2)
+        maison = m.bat(1, "maison")
         caserne = m.bat(1, "caserne")
         m.item(hotel, maison)
         m.item(arene, caserne)
@@ -300,7 +306,7 @@ class SansSourceTest(unittest.TestCase):
     def test_un_seul_item_sans_source(self):
         m = Monde()
         bibliotheque = m.bat(1, "bibliotheque")
-        maisons = [m.bat(1, "logement", lits=2) for _ in range(2)]
+        maisons = [m.bat(1, "maison") for _ in range(2)]
         m.item(bibliotheque, maisons[0])
         m.item(bibliotheque, maisons[1])
         self.assertEqual(codes(m.calcul()), ["item_sans_production"])
@@ -384,9 +390,9 @@ class ConnexionsTest(unittest.TestCase):
 
     def test_points_partages(self):
         m = Monde({1: 10, 2: 10, 3: 10})
-        m.bat(1, "logement", lits=8)   # 10 UC
-        m.bat(2, "logement", lits=2)   # 5 UC
-        m.bat(3, "logement", lits=2)   # 5 UC
+        m.bat(1, "immeuble")   # 10 UC
+        m.bat(2, "maison")   # 5 UC
+        m.bat(3, "maison")   # 5 UC
         m.connexion(1, 2, "ouverte")
         m.connexion(2, 3, "occupee")
         r = m.calcul()
@@ -401,7 +407,7 @@ class ReglesConnexionsTest(unittest.TestCase):
 
     def deux_villes(self):
         m = Monde({1: 10, 2: 10})
-        m.bat(1, "logement", lits=8)   # 10 UC
+        m.bat(1, "immeuble")   # 10 UC
         return m
 
     def relie(self, r, connexion_id):
@@ -482,7 +488,7 @@ class ReglesConnexionsTest(unittest.TestCase):
 class PlafondSoldatsTest(unittest.TestCase):
     def test_um_plafonnees_a_75_pour_cent(self):
         m = Monde()
-        m.bat(1, "logement", lits=8)   # 10 UC
+        m.bat(1, "immeuble")   # 10 UC
         m.bat(1, "forteresse")         # 20 UM
         r = m.calcul()
         self.assertEqual(r["villes"][1]["UM"], 20)
@@ -493,7 +499,7 @@ class PlafondSoldatsTest(unittest.TestCase):
     def test_villes_reliees_additionnees(self):
         m = Monde({1: 10, 2: 10})
         for _ in range(4):
-            m.bat(1, "logement", lits=8)   # 40 UC
+            m.bat(1, "immeuble")   # 40 UC
         m.bat(2, "forteresse")             # 20 UM, sans habitant
         m.connexion(1, 2)
         r = m.calcul()
@@ -509,6 +515,155 @@ class ValidationTest(unittest.TestCase):
         apres = m.calcul()
         self.assertEqual([a["code"] for a in nouvelles_anomalies(avant, apres)], ["limite_ville"])
         self.assertEqual(nouvelles_anomalies(apres, apres), [])
+
+
+class CommerceTest(unittest.TestCase):
+    """Lot 7 : places de source et bonus cédés à une civilisation reliée par une liaison commerciale."""
+
+    def monde(self, **route):
+        # Civilisation 10 (ville 1) et 20 (ville 2), reliées par une route avec caravanier
+        m = Monde({1: 10, 2: 20})
+        m.connexion(1, 2, longueur=300, **({"caravanier": True} | route))
+        return m
+
+    def test_place_de_source_cedee(self):
+        m = self.monde()
+        mine = m.bat(1, "mine")
+        forge = m.bat(2, "forge")
+        caserne = m.bat(2, "caserne")
+        cession = m.ceder(10, 20, mine, 2)
+        m.alim(mine, forge, "minerai", cession_id=cession)
+        m.item(forge, caserne)
+        r = m.calcul()
+        self.assertEqual(codes(r), [])
+        self.assertEqual(r["batiments"][mine]["places_libres"], 1)   # 2 places cédées sur 3
+        self.assertEqual(r["batiments"][mine]["places_cedees"], 2)
+        self.assertEqual(r["cessions"][cession]["servies"], 1)
+        base = cat.points_base("caserne").get("UM", 0)
+        self.assertEqual(r["batiments"][caserne]["points"]["UM"], base + cat.POINTS_PAR_ITEM)
+
+    def test_le_cedant_ne_reutilise_pas_une_place_cedee(self):
+        m = self.monde()
+        mine = m.bat(1, "mine")
+        forges = [m.bat(1, "forge") for _ in range(2)]
+        m.ceder(10, 20, mine, 2)
+        m.alim(mine, forges[0], "minerai")
+        m.alim(mine, forges[1], "minerai")
+        self.assertEqual(codes(m.calcul()), ["source_pleine"])
+
+    def test_sans_caravanier_rien_ne_passe(self):
+        m = self.monde(caravanier=False)
+        mine, forge, caserne = m.bat(1, "mine"), m.bat(2, "forge"), m.bat(2, "caserne")
+        cession = m.ceder(10, 20, mine)
+        m.alim(mine, forge, "minerai", cession_id=cession)
+        m.item(forge, caserne)
+        r = m.calcul()
+        self.assertEqual(codes(r), [])
+        self.assertEqual(r["batiments"][caserne]["points"].get("UM", 0), cat.points_base("caserne").get("UM", 0))
+        self.assertEqual(r["batiments"][mine]["places_libres"], 2)   # la place reste réservée
+
+    def test_bonus_cede(self):
+        m = self.monde()
+        mine, forge, caserne = m.bat(1, "mine"), m.bat(1, "forge"), m.bat(2, "caserne")
+        m.alim(mine, forge, "minerai")
+        cession = m.ceder(10, 20, forge)
+        m.item(forge, caserne, cession_id=cession)
+        r = m.calcul()
+        self.assertEqual(codes(r), [])
+        self.assertEqual(r["batiments"][forge]["bonus_inutilises"], 0)
+        self.assertEqual(r["batiments"][forge]["bonus_cedes"], 1)
+        self.assertEqual(r["batiments"][caserne]["points"]["UM"], cat.points_base("caserne").get("UM", 0) + cat.POINTS_PAR_ITEM)
+
+    def test_bonus_cede_sans_production(self):
+        m = self.monde()
+        forge = m.bat(1, "forge")
+        m.ceder(10, 20, forge)
+        self.assertEqual(codes(m.calcul()), ["cession_sans_production"])
+
+    def test_bonus_cede_ne_se_donne_pas_aussi_chez_soi(self):
+        m = self.monde()
+        mine, forge, caserne = m.bat(1, "mine"), m.bat(1, "forge"), m.bat(1, "caserne")
+        m.alim(mine, forge, "minerai")
+        m.ceder(10, 20, forge)
+        m.item(forge, caserne)
+        self.assertEqual(codes(m.calcul()), ["item_sans_production"])
+
+    def test_pas_plus_que_cede(self):
+        m = self.monde()
+        mine, forges = m.bat(1, "mine"), [m.bat(2, "forge") for _ in range(2)]
+        cession = m.ceder(10, 20, mine, 1)
+        for forge in forges:
+            m.alim(mine, forge, "minerai", cession_id=cession)
+        self.assertEqual(codes(m.calcul()), ["cession_epuisee"])
+
+    def test_cession_d_un_autre_acheteur(self):
+        m = Monde({1: 10, 2: 20, 3: 30})
+        mine, forge = m.bat(1, "mine"), m.bat(3, "forge")
+        cession = m.ceder(10, 20, mine)
+        m.alim(mine, forge, "minerai", cession_id=cession)
+        self.assertEqual(codes(m.calcul()), ["alimentation_cession"])
+
+    def test_liaison_maritime_dans_le_sens_du_bateau(self):
+        m = Monde({1: 10, 2: 20})
+        m.bat(1, "port")
+        m.bat(2, "port")
+        m.connexion(1, 2, type="maritime", longueur=300, bateau_b=True)   # seul le port de la ville 2 envoie
+        r = m.calcul()
+        self.assertEqual(r["commerce"], {(20, 10): "ouverte"})
+
+    def test_liaison_occupee_degrade(self):
+        m = self.monde(etat="occupee")
+        mine, forge, caserne = m.bat(1, "mine"), m.bat(2, "forge"), m.bat(2, "caserne")
+        cession = m.ceder(10, 20, mine)
+        m.alim(mine, forge, "minerai", cession_id=cession)
+        m.item(forge, caserne)
+        r = m.calcul()
+        self.assertEqual(r["batiments"][caserne]["points"]["UM"], cat.points_base("caserne").get("UM", 0) + cat.POINTS_PAR_ITEM_DEGRADE)
+
+
+
+class EntrepotTest(unittest.TestCase):
+    """Lot 9 : un entrepôt garde un temps les items d'une connexion coupée."""
+
+    def chaine(self, entrepot=True, gardee=True, entrepot_occupe=False):
+        m = Monde({1: 10, 2: 10})
+        mine, forge, caserne = m.bat(1, "mine"), m.bat(1, "forge"), m.bat(2, "caserne")
+        m.alim(mine, forge, "minerai")
+        i, = m.item(forge, caserne)
+        if entrepot:
+            e = m.bat(2, "entrepot")
+            if entrepot_occupe:
+                m.occuper(e)
+        m.connexion(1, 2, "coupee", gardee=gardee)
+        return m.calcul(), caserne, i
+
+    def test_items_gardes(self):
+        r, caserne, i = self.chaine()
+        self.assertEqual(r["batiments"][caserne]["points"]["UM"], 7)
+        self.assertTrue(r["items"][i]["garde"])
+        self.assertEqual(len(r["groupes"]), 2)   # les points ne se partagent plus
+
+    def test_sans_entrepot(self):
+        r, caserne, i = self.chaine(entrepot=False)
+        self.assertEqual(r["batiments"][caserne]["points"]["UM"], 5)
+        self.assertEqual(r["items"][i]["raison"], "villes non reliées")
+
+    def test_garde_finie(self):
+        r, caserne, _ = self.chaine(gardee=False)
+        self.assertEqual(r["batiments"][caserne]["points"]["UM"], 5)
+
+    def test_entrepot_occupe(self):
+        r, caserne, _ = self.chaine(entrepot_occupe=True)
+        self.assertEqual(r["batiments"][caserne]["points"]["UM"], 5)
+
+    def test_entrepot_de_l_autre_ville(self):
+        m = Monde({1: 10, 2: 10})
+        mine, forge, caserne = m.bat(1, "mine"), m.bat(1, "forge"), m.bat(2, "caserne")
+        m.bat(1, "entrepot")   # chez le producteur : rien n'est gardé chez le receveur
+        m.alim(mine, forge, "minerai")
+        m.item(forge, caserne)
+        m.connexion(1, 2, "coupee", gardee=True)
+        self.assertEqual(m.calcul()["batiments"][caserne]["points"]["UM"], 5)
 
 
 if __name__ == "__main__":

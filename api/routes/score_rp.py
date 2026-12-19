@@ -8,11 +8,15 @@ from sqlmodel import Session
 from ..db import schemas
 from ..db.database import get_db
 from ..services import crud
-from ..services.score_rp import catalogue, service
+from ..services.score_rp import catalogue, monuments, occupations, service
 
 # Score RP (SCORE_RP.md) : catalogue des règles, scores des villes et des civilisations, déclaration des bâtiments
-# (services/score_rp/service.py) et des connexions (lot 6). Les modifications renvoient le score de la ville recalculé.
-router = APIRouter(prefix="/api/score-rp", tags=["Score RP"])
+# (services/score_rp/service.py), des connexions (lot 6), du commerce (lot 7) et des occupations (lot 8). Les modifications renvoient le score de la ville recalculé.
+def _monuments_a_jour(db: Session = Depends(get_db)):
+    # Les monuments retenus (table scoremonuments) s'ajoutent au catalogue avant chaque requête
+    service.rafraichir_monuments(db)
+
+router = APIRouter(prefix="/api/score-rp", tags=["Score RP"], dependencies=[Depends(_monuments_a_jour)])
 
 CurrentUser = Annotated[schemas.Users, Depends(crud.secu_get_current_active_user)]
 Viewer = Annotated[schemas.Users | None, Depends(crud.secu_get_current_user_optional)]
@@ -25,14 +29,12 @@ class BatimentCreate(BaseModel):
     ville_id: int
     type: str
     nom: str
-    lits: int | None = None                 # logement
     religion_id: int | None = None          # bâtiment religieux
     animaux: dict[str, int] | None = None   # pâturage : { "moutons": 6 }
     interieur_remparts: bool | None = None
 
 class BatimentUpdate(BaseModel):
     nom: str | None = None
-    lits: int | None = None
     religion_id: int | None = None
     animaux: dict[str, int] | None = None
     interieur_remparts: bool | None = None
@@ -58,6 +60,42 @@ class ConnexionCreate(BaseModel):
     bateau_a: bool | None = False           # maritime : bateau au port de ville_id
     bateau_b: bool | None = False           # maritime : bateau au port de l'autre ville
 
+class CessionCreate(BaseModel):
+    batiment_id: int                        # source (places) ou producteur (bonus) de la civilisation qui cède
+    acheteur_id: int                        # civilisation reliée par une liaison commerciale
+    nombre: int = 1
+    fin_rp: str                             # date RP de fin, « 0012-03-01 » (comprise)
+
+class CessionCible(BaseModel):
+    batiment_id: int
+    nombre: int
+
+class CessionUsage(BaseModel):
+    cibles: list[CessionCible]              # bâtiments de l'acheteur qui se servent de la cession
+
+class OccupationCreate(BaseModel):
+    guerre_id: int
+    occupant_id: int                        # civilisation engagée au nom de laquelle on occupe
+    batiment_id: int | None = None          # l'un ou l'autre
+    connexion_id: int | None = None
+
+class OccupationAction(BaseModel):
+    motif: str | None = None                # contester : pourquoi la reprise n'a pas eu lieu en RP
+    decision: str | None = None             # trancher : occupant ou proprietaire
+    note: str | None = None                 # trancher : explication de la modération
+
+class MonumentCreate(BaseModel):
+    civilisation_id: int
+    title: str
+    description: str
+    points: dict[str, int]                  # { "UC": 30, "UR": 30 }, 60 au plus en tout
+
+class MonumentDecision(BaseModel):
+    decision: str                           # retenir ou refuser
+    motif: str | None = None                # obligatoire pour refuser
+    title: str | None = None                # retenir : nom corrigé
+    points: dict[str, int] | None = None    # retenir : points corrigés
+
 class ConnexionUpdate(BaseModel):
     nom: str | None = None
     longueur: int | None = None
@@ -70,7 +108,7 @@ class ConnexionUpdate(BaseModel):
 
 @router.get("/catalogue")
 def read_catalogue():
-    # { categories, batiments, logements, items_bruts, items_finis, especes, connexions, constantes }
+    # { categories, batiments, items_bruts, items_finis, especes, connexions, constantes }
     return _json(catalogue.catalogue_public())
 
 @router.get("/armees")
@@ -143,3 +181,67 @@ def action_connexion(ConnexionID: int, Action: str, current_user: CurrentUser, d
     if not fonction:
         raise HTTPException(status_code=404, detail="Action inconnue")
     return _json(fonction(db, current_user, ConnexionID, depuis))
+
+
+@router.get("/civilisation/{CivilisationID}/commerce")
+def read_commerce(CivilisationID: int, current_user: CurrentUser, db: Session = Depends(get_db)):
+    # { civilisation, peut_modifier, date_rp_du_jour, partenaires, offres, donnees, recues, closes, candidats } (membres)
+    return _json(service.commerce_civilisation(db, current_user, CivilisationID))
+
+@router.post("/cessions")
+def create_cession(body: CessionCreate, current_user: CurrentUser, db: Session = Depends(get_db)):
+    # Renvoie le commerce de la civilisation qui cède
+    return _json(service.creer_cession(db, current_user, body.model_dump()))
+
+@router.put("/cessions/{CessionID}/usage")
+def update_cession_usage(CessionID: int, body: CessionUsage, current_user: CurrentUser, db: Session = Depends(get_db)):
+    # Renvoie le commerce de la civilisation acheteuse
+    return _json(service.utiliser_cession(db, current_user, CessionID, [c.model_dump() for c in body.cibles]))
+
+@router.post("/cessions/{CessionID}/annuler")
+def cancel_cession(CessionID: int, current_user: CurrentUser, depuis: int | None = None, db: Session = Depends(get_db)):
+    # L'acheteur renonce (ou un modérateur RP annule) ; `depuis` : civilisation dont renvoyer le commerce
+    return _json(service.annuler_cession(db, current_user, CessionID, depuis))
+
+
+@router.get("/guerres/{GuerreID}/occupations")
+def read_occupations(GuerreID: int, viewer: Viewer, db: Session = Depends(get_db)):
+    # { occupations: [...], occupants: civilisations au nom desquelles le visiteur peut déclarer une occupation }
+    return _json(occupations.occupations_guerre(db, viewer, GuerreID))
+
+@router.get("/guerres/{GuerreID}/cibles/{OccupantID}")
+def read_cibles_occupation(GuerreID: int, OccupantID: int, current_user: CurrentUser, db: Session = Depends(get_db)):
+    # { occupant, adversaires: [{ civilisation, villes: [{ id, title, remparts, batiments, connexions }] }] }
+    return _json(occupations.cibles_occupation(db, current_user, GuerreID, OccupantID))
+
+@router.post("/occupations")
+def create_occupation(body: OccupationCreate, current_user: CurrentUser, db: Session = Depends(get_db)):
+    return _json(occupations.declarer(db, current_user, body.model_dump()))
+
+@router.post("/occupations/{OccupationID}/{Action}")
+def action_occupation(OccupationID: int, Action: str, current_user: CurrentUser, body: OccupationAction | None = None, db: Session = Depends(get_db)):
+    # reprendre (civilisation occupée), lever et contester (occupant), trancher (modérateur RP) ; renvoie les
+    # occupations de la guerre
+    body = body or OccupationAction()
+    if Action == "reprendre":
+        return _json(occupations.reprendre(db, current_user, OccupationID))
+    if Action == "lever":
+        return _json(occupations.lever(db, current_user, OccupationID))
+    if Action == "contester":
+        return _json(occupations.contester(db, current_user, OccupationID, body.motif))
+    if Action == "trancher":
+        return _json(occupations.trancher(db, current_user, OccupationID, body.decision, body.note))
+    raise HTTPException(status_code=404, detail="Action inconnue")
+
+@router.get("/civilisation/{CivilisationID}/monuments")
+def read_monuments(CivilisationID: int, current_user: Viewer, db: Session = Depends(get_db)):
+    # Liste des monuments et propositions de la civilisation (lot 9)
+    return _json(monuments.monuments_civilisation(db, current_user, CivilisationID))
+
+@router.post("/monuments")
+def create_monument(body: MonumentCreate, current_user: CurrentUser, db: Session = Depends(get_db)):
+    return _json(monuments.proposer(db, current_user, body.model_dump()))
+
+@router.post("/monuments/{MonumentID}/trancher")
+def trancher_monument(MonumentID: int, body: MonumentDecision, current_user: CurrentUser, db: Session = Depends(get_db)):
+    return _json(monuments.trancher(db, current_user, MonumentID, body.model_dump()))

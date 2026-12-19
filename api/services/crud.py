@@ -1487,6 +1487,9 @@ def update_ville(db: Session, user: schemas.Users, villeID: int, v_ville: schema
         if ancienne_civilisation != db_ville.civilisation_id:
             # La ville emporte ses bâtiments : le score des deux civilisations change (groupes, plafond des soldats)
             from .score_rp import service as score_rp
+            score_rp.detacher_ville_du_commerce(db, db_ville.id)  # ses cessions et ses achats ne la suivent pas
+            crud_nettoyage.lever_occupations_ville(db, db_ville.id)  # ni les occupations de la guerre d'avant
+            db.commit()
             score_rp.synchroniser(db, ancienne_civilisation)
             score_rp.synchroniser(db, db_ville.civilisation_id)
         crud_historique.enregistrer(db, user, "ville", villeID, avant, db_ville)

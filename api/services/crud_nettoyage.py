@@ -24,7 +24,7 @@ Ce module ne dépend que des modèles (crud, crud_conflits et crud_personnages p
 - Civilisation, ville, quartier, religion, commerce, alliance, personnage : historique des modifications (crud_historique).
 - Score RP : une ville emporte ses bâtiments (avec leurs alimentations, items donnés et cessions) et ses connexions ;
   une religion supprimée laisse ses bâtiments religieux sans religion (ils ne comptent plus jusqu'au choix d'une
-  autre) ; une civilisation supprimée perd ses cessions et ses occupations.
+  autre) ; une civilisation supprimée perd ses cessions et ses occupations (lot 8 : table scoreoccupations aussi).
 
 Guerres : une déclaration non validée dont un chef de camp disparaît est retirée ; une guerre commencée reste archivée
 (nom de l'entité conservé dans entity_title). En cours, un autre engagé du camp prend la tête, sinon la guerre se termine.
@@ -196,6 +196,61 @@ def liberer_zone(db: Session, zoneID: int):
         troupe.updated_at = dt.datetime.now()
         db.add(troupe)
 
+OCCUPATIONS_OUVERTES = ("active", "contestee")
+
+def liberer_cible_occupee(db: Session, occupation: models.ScoreOccupations):
+    # Le bâtiment ou la connexion n'est plus marqué comme occupé (le calcul du score ne lit que ces marques)
+    if occupation.batiment_id:
+        batiment = db.get(models.ScoreBatiments, occupation.batiment_id)
+        if batiment and batiment.occupe_par is not None:
+            batiment.occupe_par = batiment.occupe_guerre_id = batiment.occupe_at = None
+            db.add(batiment)
+    if occupation.connexion_id:
+        connexion = db.get(models.ScoreConnexions, occupation.connexion_id)
+        if connexion and (connexion.occupe_par is not None or connexion.status == "occupee"):
+            connexion.occupe_par = connexion.occupe_guerre_id = None
+            if connexion.status == "occupee":
+                connexion.status = "ouverte"
+            db.add(connexion)
+
+def lever_occupations(db: Session, guerreID: int, civilisationID: int | None = None, raison: str = "fin de la guerre") -> set[int]:
+    """Occupations encore ouvertes d'une guerre (ou celles d'une civilisation qui la quitte, comme occupante ou
+    occupée) : levées, cibles libérées. Sans commit. Renvoie les civilisations dont le score change."""
+    O = models.ScoreOccupations
+    conditions = [O.guerre_id == guerreID, O.status.in_(OCCUPATIONS_OUVERTES)]
+    if civilisationID:
+        conditions.append((O.occupant_id == civilisationID) | (O.proprietaire_id == civilisationID))
+    touchees = set()
+    for occupation in _all(db, O, *conditions):
+        liberer_cible_occupee(db, occupation)
+        occupation.status = "levee"
+        occupation.levee_at = dt.datetime.now()
+        occupation.levee_raison = raison
+        db.add(occupation)
+        touchees.add(occupation.proprietaire_id)
+        if occupation.connexion_id:
+            connexion = db.get(models.ScoreConnexions, occupation.connexion_id)
+            for villeID in ((connexion.ville_a, connexion.ville_b) if connexion else ()):
+                ville = db.get(models.Villes, villeID)
+                if ville and ville.civilisation_id:
+                    touchees.add(ville.civilisation_id)
+    return touchees
+
+def lever_occupations_ville(db: Session, villeID: int) -> set[int]:
+    """Ville passée à une autre civilisation : les occupations ouvertes de ses bâtiments et de ses connexions tombent
+    (la nouvelle civilisation n'est pas forcément en guerre). Sans commit."""
+    O = models.ScoreOccupations
+    batiments = [b.id for b in _all(db, models.ScoreBatiments, models.ScoreBatiments.ville_id == villeID)]
+    connexions = [c.id for c in _all(db, models.ScoreConnexions, (models.ScoreConnexions.ville_a == villeID) | (models.ScoreConnexions.ville_b == villeID))]
+    touchees = set()
+    for occupation in _all(db, O, O.status.in_(OCCUPATIONS_OUVERTES)):
+        if occupation.batiment_id in batiments or occupation.connexion_id in connexions:
+            liberer_cible_occupee(db, occupation)
+            occupation.status, occupation.levee_at, occupation.levee_raison = "levee", dt.datetime.now(), "ville passée à une autre civilisation"
+            db.add(occupation)
+            touchees.add(occupation.proprietaire_id)
+    return touchees
+
 def _retirer_declaration(db: Session, guerre: models.Guerres):
     for troupe in _all(db, models.GuerreTroupes, models.GuerreTroupes.guerre_id == guerre.id):
         db.delete(troupe)
@@ -234,6 +289,8 @@ def retirer_des_guerres(db: Session, entity_type: str, entity_id: int, title: st
         db.add(belligerant)
         if guerre.status == "en_cours":
             demobiliser_troupes(db, guerre.id, entity_type, entity_id)
+            if entity_type == "civilisation":
+                lever_occupations(db, guerre.id, entity_id, "civilisation disparue")
         if guerre.status != "en_cours" or not belligerant.is_leader:
             continue
 
@@ -284,6 +341,8 @@ def detacher_ville(db: Session, villeID: int):
     for batiment in _all(db, models.ScoreBatiments, models.ScoreBatiments.ville_id == villeID):
         supprimer_batiment_score(db, batiment.id)
     for connexion in _all(db, models.ScoreConnexions, (models.ScoreConnexions.ville_a == villeID) | (models.ScoreConnexions.ville_b == villeID)):
+        for occupation in _all(db, models.ScoreOccupations, models.ScoreOccupations.connexion_id == connexion.id):
+            db.delete(occupation)
         db.delete(connexion)
     vider_residence(db, "ville", villeID)
     supprimer_postes(db, "ville", villeID)
@@ -336,6 +395,8 @@ def supprimer_batiment_score(db: Session, batimentID: int):
         db.delete(item)
     for cession in _all(db, models.ScoreCessions, models.ScoreCessions.batiment_id == batimentID):
         supprimer_cession_score(db, cession.id)
+    for occupation in _all(db, models.ScoreOccupations, models.ScoreOccupations.batiment_id == batimentID):
+        db.delete(occupation)
     batiment = db.get(models.ScoreBatiments, batimentID)
     if batiment:
         db.delete(batiment)
@@ -353,6 +414,10 @@ def detacher_civilisation_score(db: Session, civilisationID: int):
     C = models.ScoreCessions
     for cession in _all(db, C, (C.cedant_id == civilisationID) | (C.acheteur_id == civilisationID)):
         supprimer_cession_score(db, cession.id)
+    O = models.ScoreOccupations
+    for occupation in _all(db, O, (O.occupant_id == civilisationID) | (O.proprietaire_id == civilisationID)):
+        liberer_cible_occupee(db, occupation)
+        db.delete(occupation)
     for model in (models.ScoreBatiments, models.ScoreConnexions):
         for ligne in _all(db, model, model.occupe_par == civilisationID):
             ligne.occupe_par = ligne.occupe_guerre_id = None

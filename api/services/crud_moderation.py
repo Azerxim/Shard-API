@@ -1,7 +1,8 @@
 """
 Tableau de bord des modérateurs RP : tout ce qui attend une décision, ce qui reste à suivre, et l'historique.
 
-- À traiter : déclarations de guerre en attente, fermes déclarées, pièges révélés à juger.
+- À traiter : déclarations de guerre en attente, fermes déclarées, pièges révélés à juger, reprises de bâtiments ou
+  de connexions contestées par leur occupant (score RP, lot 8).
   Un piège dont le modérateur est l'auteur y est signalé (propre = True) : il peut le trancher lui-même.
 - Suivi : guerres en cours (à clore une fois l'issue jouée), fermes à mettre en conformité (le joueur a la main),
   actions encore scellées (lecture tracée possible).
@@ -33,7 +34,17 @@ def _a_traiter(db: Session, user: schemas.Users):
         "guerres": [crud_conflits.guerre_infos(db, guerre) for guerre in guerres],
         "fermes": [crud_fermes.ferme_infos(db, ferme) for ferme in fermes],
         "pieges": [{**crud_actions.action_complete(db, action), "propre": crud_actions.est_auteur(db, user, action)} for action in pieges],
+        "occupations": _occupations().occupations_a_trancher(db, user),
+        "monuments": _monuments().a_trancher(db, user),
     }
+
+def _occupations():
+    from .score_rp import occupations  # import local : le score RP importe crud_conflits
+    return occupations
+
+def _monuments():
+    from .score_rp import monuments
+    return monuments
 
 def _suivi(db: Session):
     guerres = db.exec(select(models.Guerres).where(models.Guerres.status == "en_cours").order_by(models.Guerres.validated_at)).all()
@@ -117,10 +128,27 @@ def _historique_chroniques(db: Session):
         for fait in db.exec(select(models.ChroniquesFaits)).all()
     ]
 
+def _historique_occupations(db: Session):
+    decisions = {"occupant": "Occupation maintenue", "proprietaire": "Reprise confirmée"}
+    return [
+        _entree("occupations", o.decided_at, o.cible_titre or "Occupation", o.moderator_id, db, decisions.get(o.decision, o.decision),
+                f"/guerre/{o.guerre_id}#occupations", o.decision_note)
+        for o in _occupations().decisions_moderation(db)
+    ]
+
+def _historique_monuments(db: Session):
+    decisions = {"retenu": "Monument retenu", "refuse": "Monument refusé"}
+    return [
+        _entree("monuments", m.decided_at, m.title, m.moderator_id, db, decisions.get(m.status, m.status),
+                f"/civilisation/{m.civilisation_id}#monuments" if m.civilisation_id else None, m.motif)
+        for m in _monuments().decisions_moderation(db)
+    ]
+
 def historique(db: Session, limite: int = HISTORIQUE_MAX):
     entrees = (
         _historique_guerres(db) + _historique_fermes(db)
-        + _historique_actions(db) + _historique_chroniques(db)
+        + _historique_actions(db) + _historique_chroniques(db) + _historique_occupations(db)
+        + _historique_monuments(db)
     )
     entrees = [entree for entree in entrees if entree["date"] is not None]
     entrees.sort(key=lambda entree: entree["date"], reverse=True)
