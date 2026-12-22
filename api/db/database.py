@@ -169,6 +169,59 @@ def separer_logements():
     if nombre:
         print(f"Migration : {nombre} logement(s) du score RP rangés en maisons et immeubles (lits retirés).")
 
+def migration_faite(nom: str) -> bool:
+    from sqlalchemy import inspect, text
+    if "migrationsfaites" not in inspect(engine).get_table_names():
+        return False
+    with engine.connect() as connection:
+        return connection.execute(text("SELECT 1 FROM migrationsfaites WHERE nom = :nom"), {"nom": nom}).first() is not None
+
+def noter_migration(connection, nom: str):
+    from sqlalchemy import text
+    connection.execute(text("INSERT INTO migrationsfaites (nom, faite_at) VALUES (:nom, :quand)"),
+                       {"nom": nom, "quand": dt.datetime.now()})
+
+def passer_au_systeme_de_production():
+    """
+    Système de production, 22 décembre 2026 (docs/PLAN_PRODUCTION.md, lot 2) : les liaisons source → bâtiment à bonus
+    → receveur sont remplacées par des productions et des réceptions qui passent par l'inventaire. Les anciennes
+    liaisons et cessions étaient des données de test : elles sont supprimées, pas converties. Les bâtiments restent.
+    Le jardin de simples devient le jardin d'herbes (item « herbes »), y compris dans les types de la page admin.
+    Sauvegarde de la base avant, si elle a quelque chose à supprimer. Une seule fois (table migrationsfaites).
+    """
+    from sqlalchemy import inspect, text
+
+    nom = "systeme_production"
+    tables = set(inspect(engine).get_table_names())
+    if "migrationsfaites" not in tables or migration_faite(nom):
+        return
+    anciennes = [t for t in ("scoreitems", "scorealimentations", "scorecessions") if t in tables]
+    with engine.connect() as connection:
+        lignes = {t: connection.execute(text(f"SELECT COUNT(*) FROM {t}")).scalar() or 0 for t in anciennes}
+    if any(lignes.values()):
+        print("Migration : système de production, suppression des anciennes liaisons du score RP...")
+        if backup_database("système de production") is None:
+            print("Migration annulée : sans sauvegarde, les anciennes liaisons sont gardées.")
+            return
+    with engine.begin() as connection:
+        for table in anciennes:  # items et alimentations d'abord : ils renvoient aux cessions
+            connection.execute(text(f"DELETE FROM {table}"))
+        renommes = 0
+        if "scorebatiments" in tables:
+            renommes = connection.execute(text(
+                "UPDATE scorebatiments SET type = 'jardin_herbes' WHERE type = 'jardin_simples'")).rowcount
+        if "scorecataloguebatiments" in tables:
+            connection.execute(text(
+                "UPDATE scorecataloguebatiments SET type = 'jardin_herbes' WHERE type = 'jardin_simples' "
+                "AND NOT EXISTS (SELECT 1 FROM scorecataloguebatiments WHERE type = 'jardin_herbes')"))
+            connection.execute(text(
+                "UPDATE scorecataloguebatiments SET definition = REPLACE(REPLACE(definition, '\"simples\"', '\"herbes\"'), "
+                "'Jardin de simples', 'Jardin d''herbes') WHERE definition LIKE '%simples%'"))
+        noter_migration(connection, nom)
+    supprimes = ", ".join(f"{n} {t}" for t, n in lignes.items() if n)
+    if supprimes or renommes:
+        print(f"Migration terminée : {supprimes or 'rien'} supprimé(s), {renommes} jardin(s) renommé(s).")
+
 # Un tetra d'avant la frappe valait un diamant ; un diamant se frappe en 8 tetras de 8 petits tetras
 PETITS_TETRAS_PAR_ANCIEN_TETRA = 8 * 8
 

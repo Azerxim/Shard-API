@@ -829,6 +829,15 @@ Catalogue administré : `score_rp/catalogue.py` donne les valeurs de base ; les 
 taux (`places`, `sources_max`), sinon le taux général. Baisser un taux ne supprime rien : ce qui dépasse devient une
 anomalie du calcul.
 
+Système de production (`docs/PLAN_PRODUCTION.md` de Shard-2, en cours) : les liaisons source → bâtiment à bonus →
+receveur (`scorealimentations`, `scoreitems`) sont remplacées par l'inventaire du réseau de villes reliées.
+`scoreproductions` (`batiment_id`, `item`, `quantite`) dit ce qu'un bâtiment à bonus produit, ou comment un pâturage de
+plusieurs espèces répartit ses items ; `scorereceptions` (`receveur_id`, `item`, 2 lignes au plus par bâtiment) ce
+qu'un bâtiment civil, militaire ou religieux reçoit ; `scorecessions` cède `nombre` items (`item`) du réseau de
+`cedant_ville_id` à celui de `acheteur_ville_id`. Jusqu'au lot 4, l'API lit encore les anciennes tables. La migration
+`passer_au_systeme_de_production` (une fois, notée dans `migrationsfaites`, sauvegarde avant) a supprimé les anciennes
+liaisons et cessions, qui étaient des données de test, et renommé le jardin de simples en jardin d'herbes.
+
 Connexions (lot 6) : entre deux villes d'une même civilisation, une connexion ouverte et valide additionne leurs
 points ; entre deux civilisations, elle sert au commerce. Règles vérifiées aux deux bouts : cartographe au-delà de 500
 blocs entre deux relais, port à chaque bout et au moins un bateau, liaisons par ville limitées à `ports + 2 × phares`.

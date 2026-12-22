@@ -996,7 +996,28 @@ class ScoreBatiments(SQLModel, table=True):
     created_at: dt.datetime = Field(default_factory=dt.datetime.now)
     updated_at: dt.datetime = Field(default_factory=dt.datetime.now)
 
+class ScoreProductions(SQLModel, table=True):
+    # Système de production (docs/PLAN_PRODUCTION.md) : ce qu'un bâtiment produit dans l'inventaire de son réseau.
+    # Bâtiment à bonus : une ligne, son item et la quantité déclarée (catalogue.PRODUCTION_MAX au plus).
+    # Pâturage de plusieurs espèces : une ligne par item choisi (sa répartition) ; sans ligne, à parts égales.
+    id: int | None = Field(default=None, primary_key=True)
+    batiment_id: int = Field(foreign_key="scorebatiments.id", index=True)
+    item: str                                           # clé de catalogue.ITEMS_BRUTS, ITEMS_FINIS ou ITEMS_COMPLEXES
+    quantite: int = Field(default=1)
+    created_at: dt.datetime = Field(default_factory=dt.datetime.now)
+    updated_at: dt.datetime = Field(default_factory=dt.datetime.now)
+
+class ScoreReceptions(SQLModel, table=True):
+    # Un item fini ou complexe reçu par un bâtiment civil, militaire ou religieux, pris dans l'inventaire de son réseau
+    # (catalogue.EMPLACEMENTS_PAR_BATIMENT lignes au plus ; le même item peut revenir deux fois). L'ordre des
+    # identifiants est l'ordre de service quand l'inventaire manque : les plus anciennes d'abord.
+    id: int | None = Field(default=None, primary_key=True)
+    receveur_id: int = Field(foreign_key="scorebatiments.id", index=True)
+    item: str                                           # clé de catalogue.ITEMS_FINIS ou ITEMS_COMPLEXES
+    created_at: dt.datetime = Field(default_factory=dt.datetime.now)
+
 class ScoreAlimentations(SQLModel, table=True):
+    # Ancien modèle (liaisons), remplacé par ScoreProductions ; supprimé au lot 4 du système de production
     # Une place de source utilisée par un bâtiment à bonus, pour un item brut (pour un pâturage : l'item choisi)
     id: int | None = Field(default=None, primary_key=True)
     source_id: int = Field(foreign_key="scorebatiments.id", index=True)
@@ -1006,6 +1027,7 @@ class ScoreAlimentations(SQLModel, table=True):
     created_at: dt.datetime = Field(default_factory=dt.datetime.now)
 
 class ScoreItems(SQLModel, table=True):
+    # Ancien modèle (liaisons), remplacé par ScoreReceptions ; supprimé au lot 4 du système de production
     # Un item fini d'un producteur (bâtiment à bonus, ou spécial sans source) donné à un bâtiment renforcé
     id: int | None = Field(default=None, primary_key=True)
     producteur_id: int = Field(foreign_key="scorebatiments.id", index=True)
@@ -1067,17 +1089,28 @@ class ScoreReglages(SQLModel, table=True):
     updated_at: dt.datetime = Field(default_factory=dt.datetime.now)
 
 class ScoreCessions(SQLModel, table=True):
-    # Place de source (item brut) ou bonus inutilisé (item fini) cédé à une civilisation reliée, pour une durée RP (lot 7)
+    # Items de l'inventaire cédés à une civilisation reliée, pour une durée RP (système de production) : ils quittent
+    # l'inventaire du réseau de la ville du cédant et entrent dans celui du réseau de la ville de l'acheteur.
+    # Ancien modèle (lot 7 du score RP, jusqu'au lot 4 du système de production) : places d'une source ou bonus
+    # inutilisés d'un bâtiment précis (batiment_id).
     id: int | None = Field(default=None, primary_key=True)
     cedant_id: int = Field(foreign_key="civilisations.id", index=True)
     acheteur_id: int = Field(foreign_key="civilisations.id", index=True)
-    batiment_id: int = Field(foreign_key="scorebatiments.id", index=True)  # la source ou le producteur cédé
-    nombre: int = Field(default=1)                      # places ou items cédés
+    item: str | None = Field(default=None)              # clé d'un item brut, fini ou complexe
+    cedant_ville_id: int | None = Field(default=None, foreign_key="villes.id")    # réseau d'où partent les items
+    acheteur_ville_id: int | None = Field(default=None, foreign_key="villes.id")  # réseau où ils arrivent
+    batiment_id: int | None = Field(default=None, foreign_key="scorebatiments.id", index=True)  # ancien modèle
+    nombre: int = Field(default=1)                      # items cédés
     fin_rp: dt.date | None = Field(default=None)        # date RP de fin, fixée par le cédant
     fin_at: dt.datetime | None = Field(default=None)    # même échéance en temps réel (services/temporalite.py)
     status: str = Field(default="active")               # active, terminee, annulee
     created_by: int | None = Field(default=None, foreign_key="users.id")
     created_at: dt.datetime = Field(default_factory=dt.datetime.now)
+
+class MigrationsFaites(SQLModel, table=True):
+    # Migrations de données à ne faire qu'une fois (db/database.py), notées par leur nom
+    nom: str = Field(primary_key=True)
+    faite_at: dt.datetime = Field(default_factory=dt.datetime.now)
 
 class ScoreOccupations(SQLModel, table=True):
     # Occupation d'un bâtiment ou d'une connexion pendant une guerre (lot 8) : déclarée par une civilisation engagée,
