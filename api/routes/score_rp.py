@@ -41,11 +41,11 @@ class BatimentUpdate(BaseModel):
     interieur_remparts: bool | None = None
 
 class ProductionUpdate(BaseModel):
-    quantite: int | None = None             # bâtiment à bonus : items produits (0 : plus rien), 4 au plus par défaut
-    repartition: dict[str, int] | None = None  # pâturage : { item brut: nombre } (vide : à parts égales)
+    productions: dict[str, int] | None = None  # atelier : { item de ses recettes: quantité } (4 en tout par défaut)
+    item: str | None = None                    # source : l'item brut qu'elle produit, parmi les possibles
 
 class ReceptionsUpdate(BaseModel):
-    items: list[str]                        # items finis ou complexes reçus, 2 au plus par défaut
+    items: list[str]                        # items finis ou complexes reçus, les emplacements du bâtiment au plus
 
 class ConnexionCreate(BaseModel):
     ville_id: int                           # ville d'où on la déclare (sa civilisation propose)
@@ -112,11 +112,12 @@ class TypeBatiment(BaseModel):
     categorie: str | None = None            # fixée à la création
     points: dict[str, int | None] = {}
     limite: str | None = None
-    produit: list[str] = []                 # source
+    produit: list[str] = []                 # source : items bruts possibles (un seul choisi par bâtiment)
     places: int | None = None               # source : vide = taux général
-    accepte: list[str] = []                 # bâtiment à bonus
-    production_max: int | None = None       # bâtiment à bonus : vide = taux général
-    item: str | None = None                 # bâtiment à bonus (item fini ou complexe), ou spécial sans source
+    recettes: dict[str, dict[str, int]] = {}  # atelier : { item produit: { ingrédient (« a|b » au choix): nombre } }
+    production_max: int | None = None       # atelier : vide = taux général
+    emplacements: int | None = None         # civil, militaire, religieux : vide = taux général
+    item: str | None = None                 # spécial sans source : item fini
     effet: str | None = None
 
 class Reglages(BaseModel):
@@ -125,8 +126,7 @@ class Reglages(BaseModel):
 class ItemComplexe(BaseModel):
     item: str | None = None                 # identifiant, à la création seulement
     label: str
-    recette: dict[str, int]                 # { item fini: nombre } pris pour en produire un
-    donne_a: list[str]                      # types de bâtiments qui le reçoivent
+    donne_a: list[str]                      # types de bâtiments qui le reçoivent (sa recette est dans l'atelier)
     unite: str                              # UC, UM ou UR
 
 @router.get("/admin/catalogue")

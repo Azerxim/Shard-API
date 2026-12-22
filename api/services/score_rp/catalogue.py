@@ -12,12 +12,17 @@ taux ci-dessous sont alors remplacés d'un coup, le code de base restant dans BA
 Système de production (docs/PLAN_PRODUCTION.md) : les bâtiments ne sont pas reliés entre eux. Ils produisent dans
 l'inventaire de leur réseau de villes reliées et y puisent ; l'inventaire n'est jamais négatif.
 
+Équilibrage (document « Minecraft tempérance », 2026-12-22) : sources de 6 items d'un type choisi, ateliers à
+recettes (2 items bruts pour 1 item fini ; un ingrédient de plus pour un item complexe), un habitant (1 UC) pris par
+chaque source et chaque atelier.
+
 Catégories de bâtiments :
-- source : produit toute seule ses items bruts (3, ou 2 pour un pâturage mixte) dans l'inventaire ;
-- civil, militaire, religieux : rapportent des UC, UM ou UR, et reçoivent des items finis ou complexes
-  (EMPLACEMENTS_PAR_BATIMENT au plus) ;
-- bonus : produit la quantité déclarée de son item (PRODUCTION_MAX au plus), en prenant dans l'inventaire 1 item brut
-  par item fini (« accepte »), ou les items finis de sa recette par item complexe (« recette ») ;
+- source : produit toute seule PLACES_PAR_SOURCE items bruts du type choisi parmi « produit » (pâturage : parmi ceux
+  de ses espèces) ; prend COUT_CIVIL UC à la ville ;
+- civil, militaire, religieux : rapportent des UC, UM ou UR, et reçoivent des items finis ou complexes (« emplacements »
+  au plus, sinon EMPLACEMENTS_PAR_BATIMENT) ;
+- bonus (atelier) : produit les quantités déclarées de ses recettes (PRODUCTION_MAX items en tout), en prenant leurs
+  ingrédients dans l'inventaire ; prend COUT_CIVIL UC à la ville. Un ingrédient « a|b » se prend parmi a ou b ;
 - special : effet particulier ; quelques-uns produisent 1 item fini sans source ;
 - monument : une fois par civilisation, beaucoup de points ;
 - connexion : le port (les routes et liaisons maritimes sont des connexions, voir CONNEXIONS).
@@ -26,15 +31,15 @@ Catégories de bâtiments :
 # ===== Constantes =====
 
 POINTS_PAR_ITEM = 1                 # item fini reçu par un bâtiment du type renforcé
-POINTS_PAR_ITEM_COMPLEXE = 2        # item complexe (recette d'items finis)
+POINTS_PAR_ITEM_COMPLEXE = 2        # item complexe (recette à un ingrédient de plus)
 POINTS_PAR_ITEM_SANS_SOURCE = 2     # item des spéciaux sans source (savoir, soins, administration, entraînement)
 PART_ITEM_OCCUPE = 0.5              # part de la valeur d'un item produit par un bâtiment occupé, ou acheté par une liaison occupée
 PART_OCCUPEE = 0.5                  # part des points qu'un bâtiment occupé rapporte encore à son propriétaire
 PART_PARTAGEE_OCCUPEE = 0.5         # part des points partagés à travers une connexion occupée
-PLACES_PAR_SOURCE = 3               # items bruts d'une source
-PLACES_PATURAGE_MIXTE = 2           # items bruts d'un pâturage de plusieurs espèces
-PRODUCTION_MAX = 4                  # items qu'un bâtiment à bonus produit au plus
-EMPLACEMENTS_PAR_BATIMENT = 2       # items (finis ou complexes) reçus par un bâtiment civil, militaire ou religieux
+PLACES_PAR_SOURCE = 6               # items bruts d'une source (du type choisi)
+PRODUCTION_MAX = 4                  # items qu'un atelier produit au plus, toutes recettes confondues
+EMPLACEMENTS_PAR_BATIMENT = 2       # items reçus par un bâtiment civil, militaire ou religieux sans « emplacements » propres
+COUT_CIVIL = 1                      # UC (habitants) prises à la ville par chaque source et chaque atelier
 ITEMS_PAR_PRODUCTEUR_SANS_SOURCE = 1
 ANIMAUX_MIN = 4                     # une espèce d'un pâturage compte à partir de 4 animaux
 PLAFOND_SOLDATS = 0.75              # UM au plus 75 % des UC (villes reliées additionnées)
@@ -48,13 +53,16 @@ PREFIXE_MONUMENT = "monument_"      # type d'un monument proposé et retenu : mo
 
 UNITES = ("UC", "UM", "UR")
 LOGEMENTS = ("maison", "immeuble")  # ce que renforcent les items des logements
+MILITAIRES = ("caserne", "forteresse")
+RELIGIEUX = ("eglise", "cathedrale")
+SEPARATEUR = "|"                    # ingrédient au choix : « coton|laine »
 
 CATEGORIES = {
     "source": "Sources",
     "civil": "Civils",
     "militaire": "Militaires",
     "religieux": "Religieux",
-    "bonus": "Bâtiments à bonus",
+    "bonus": "Ateliers",
     "special": "Spéciaux",
     "monument": "Monuments",
     "connexion": "Connexions",
@@ -63,118 +71,159 @@ CATEGORIES = {
 # ===== Items =====
 
 ITEMS_BRUTS = {
+    # Champs
     "ble": "Blé",
-    "betail": "Bétail",
-    "peaux": "Peaux",
-    "laine": "Laine",
-    "chevaux": "Chevaux",
-    "bois": "Bois",
-    "poisson": "Poisson",
-    "minerai": "Minerai",
-    "pierre": "Pierre",
-    "cire": "Cire",
+    "carotte": "Carotte",
+    "patate": "Pomme de terre",
     "raisin": "Raisin",
-    "herbes": "Herbes médicinales",
+    "sucre": "Sucre",
+    "citrouille": "Citrouille",
+    "champignon": "Champignon",
+    "coton": "Coton",
+    # Pâturages
+    "viande": "Viande",
+    "laine": "Laine",
+    "cuir": "Cuir",
+    "oeuf": "Œuf",
+    "lait": "Lait",
+    # Pêcheries, forêts, ruchers, vergers
+    "poisson": "Poisson",
+    "bois": "Bois",
+    "miel": "Miel",
+    "cire": "Cire",
+    "pomme": "Pomme",
+    "cacao": "Cacao",
+    # Mines et carrières
+    "fer": "Fer",
+    "charbon": "Charbon",
+    "or": "Or",
+    "pierre": "Pierre",
 }
 
-# Item fini : libellé, bâtiments qui le reçoivent (types), unité rapportée ; sans_source : item d'un spécial sans source
+# Item fini (+POINTS_PAR_ITEM) : libellé, bâtiments qui le reçoivent (types), unité rapportée ; sans_source : item d'un
+# spécial sans source (+POINTS_PAR_ITEM_SANS_SOURCE). La recette est celle de l'atelier qui le produit.
 ITEMS_FINIS = {
     "pain": {"label": "Pain", "donne_a": LOGEMENTS, "unite": "UC"},
     "biere": {"label": "Bière", "donne_a": LOGEMENTS, "unite": "UC"},
-    "viande": {"label": "Viande", "donne_a": LOGEMENTS, "unite": "UC"},
-    "cuir": {"label": "Cuir", "donne_a": LOGEMENTS, "unite": "UC"},
-    "etoffe": {"label": "Étoffe", "donne_a": LOGEMENTS, "unite": "UC"},
-    "meubles": {"label": "Meubles", "donne_a": LOGEMENTS, "unite": "UC"},
-    "salaisons": {"label": "Salaisons", "donne_a": LOGEMENTS, "unite": "UC"},
-    "armes": {"label": "Armes", "donne_a": ("caserne",), "unite": "UM"},
-    "montures": {"label": "Montures", "donne_a": ("caserne",), "unite": "UM"},
-    "arcs": {"label": "Arcs", "donne_a": ("tour",), "unite": "UM"},
-    "pierre_taillee": {"label": "Pierre taillée", "donne_a": ("forteresse",), "unite": "UM"},
-    "cierges": {"label": "Cierges", "donne_a": ("chapelle",), "unite": "UR"},
-    "vin": {"label": "Vin", "donne_a": ("monastere",), "unite": "UR"},
-    "encens": {"label": "Encens", "donne_a": ("temple", "cathedrale"), "unite": "UR"},
+    "habits": {"label": "Habits", "donne_a": LOGEMENTS, "unite": "UC"},
+    "outils": {"label": "Outils", "donne_a": LOGEMENTS, "unite": "UC"},
+    "roti": {"label": "Rôti", "donne_a": LOGEMENTS, "unite": "UC"},
+    "soupe_poisson": {"label": "Soupe de poisson", "donne_a": LOGEMENTS, "unite": "UC"},
+    "fromage": {"label": "Fromage", "donne_a": LOGEMENTS, "unite": "UC"},
+    "armes": {"label": "Armes légères", "donne_a": MILITAIRES, "unite": "UM"},
+    "arc": {"label": "Arc", "donne_a": MILITAIRES, "unite": "UM"},
+    "chevaux": {"label": "Chevaux", "donne_a": MILITAIRES, "unite": "UM"},
+    "bougie": {"label": "Bougie", "donne_a": RELIGIEUX, "unite": "UR"},
     # Items sans source
     "savoir": {"label": "Savoir", "donne_a": LOGEMENTS, "unite": "UC", "sans_source": True},
     "soins": {"label": "Soins", "donne_a": LOGEMENTS, "unite": "UC", "sans_source": True},
     "administration": {"label": "Administration", "donne_a": LOGEMENTS, "unite": "UC", "sans_source": True},
-    "entrainement": {"label": "Entraînement", "donne_a": ("caserne",), "unite": "UM", "sans_source": True},
+    "entrainement": {"label": "Entraînement", "donne_a": MILITAIRES, "unite": "UM", "sans_source": True},
 }
 
-# Item complexe : libellé, recette (items finis pris dans l'inventaire pour en produire un), bâtiments qui le
-# reçoivent, unité rapportée. Produit par un bâtiment à bonus dont « item » le nomme. Le contenu viendra du document
-# d'équilibrage ou de la page admin (lot 7) : la table est vide pour l'instant.
-#   "festin": {"label": "Festin", "recette": {"pain": 1, "viande": 1}, "donne_a": LOGEMENTS, "unite": "UC"}
-ITEMS_COMPLEXES: dict[str, dict] = {}
+# Item complexe (+POINTS_PAR_ITEM_COMPLEXE) : libellé, bâtiments qui le reçoivent, unité rapportée. Sa recette (un
+# ingrédient de plus que l'item fini de base) est celle de l'atelier qui le produit. Les administrateurs en ajoutent
+# depuis la page admin (table scorecatalogueitems).
+ITEMS_COMPLEXES: dict[str, dict] = {
+    "habits_luxe": {"label": "Habits de luxe", "donne_a": LOGEMENTS, "unite": "UC"},
+    "outils_precis": {"label": "Outils précis", "donne_a": LOGEMENTS, "unite": "UC"},
+    "patisserie": {"label": "Pâtisserie", "donne_a": LOGEMENTS, "unite": "UC"},
+    "tarte": {"label": "Tarte", "donne_a": LOGEMENTS, "unite": "UC"},
+    "bonbons": {"label": "Bonbons", "donne_a": LOGEMENTS, "unite": "UC"},
+    "bijoux": {"label": "Bijoux", "donne_a": LOGEMENTS, "unite": "UC"},
+    "saucisses": {"label": "Saucisses", "donne_a": LOGEMENTS, "unite": "UC"},
+    "bouillabaisse": {"label": "Bouillabaisse", "donne_a": LOGEMENTS, "unite": "UC"},
+    "armes_lourdes": {"label": "Armes lourdes", "donne_a": MILITAIRES, "unite": "UM"},
+    "arbalete": {"label": "Arbalète", "donne_a": MILITAIRES, "unite": "UM"},
+    "vin": {"label": "Vin", "donne_a": RELIGIEUX, "unite": "UR"},
+}
 ITEMS_COMPLEXES_BASE = dict(ITEMS_COMPLEXES)
 
-# Espèces d'un pâturage et items bruts qu'elles produisent
+# Espèces d'un pâturage et items bruts qu'elles produisent (le pâturage choisit l'un d'eux)
 ESPECES = {
-    "moutons": {"label": "Moutons", "items": ("laine",)},
-    "vaches": {"label": "Vaches", "items": ("betail", "peaux")},
-    "cochons": {"label": "Cochons", "items": ("betail",)},
-    "poules": {"label": "Poules", "items": ("betail",)},
-    "chevaux": {"label": "Chevaux", "items": ("chevaux",)},
+    "moutons": {"label": "Moutons", "items": ("laine", "viande")},
+    "vaches": {"label": "Vaches", "items": ("lait", "viande", "cuir")},
+    "cochons": {"label": "Cochons", "items": ("viande",)},
+    "poules": {"label": "Poules", "items": ("oeuf", "viande")},
 }
 
 # ===== Bâtiments =====
 # Clés d'un type :
 #   label, categorie, points {UC, UM, UR} (base), limite ("ville", "civilisation" ou "port" : un par port de la ville),
-#   produit (source : items bruts ; pâturage : selon ses espèces), accepte (bonus : items bruts pris, un par item fini),
-#   item (bonus : item fini ou complexe produit ; spécial sans source : item fini), champs (religion, animaux),
-#   effet (texte des effets sans calcul), places (source : items propres, sinon PLACES_PAR_SOURCE),
-#   production_max (bonus : propre, sinon PRODUCTION_MAX). Un bâtiment à bonus qui produit un item complexe n'a pas
-#   d'« accepte » : il prend la recette de l'item.
+#   produit (source : items bruts possibles, un seul choisi ; pâturage : selon ses espèces), places (source : items
+#   propres, sinon PLACES_PAR_SOURCE), recettes (atelier : { item produit : { ingrédient : nombre } }, « a|b » pour un
+#   ingrédient au choix), production_max (atelier : propre, sinon PRODUCTION_MAX), emplacements (civil, militaire,
+#   religieux : items reçus, sinon EMPLACEMENTS_PAR_BATIMENT), item (spécial sans source : item fini), champs
+#   (religion, animaux), effet (texte des effets sans calcul).
 
 BATIMENTS = {
-    # --- Sources ---
-    "champ": {"label": "Champ", "categorie": "source", "produit": ("ble",)},
+    # --- Sources (6 items du type choisi ; 1 habitant) ---
+    "champ": {"label": "Champ", "categorie": "source",
+              "produit": ("ble", "carotte", "patate", "raisin", "sucre", "citrouille", "champignon", "coton")},
     "paturage": {"label": "Pâturage", "categorie": "source", "produit": (), "champs": ("animaux",)},
-    "foret": {"label": "Forêt exploitée", "categorie": "source", "produit": ("bois",)},
     "pecherie": {"label": "Pêcherie", "categorie": "source", "produit": ("poisson",)},
-    "mine": {"label": "Mine", "categorie": "source", "produit": ("minerai",)},
+    "mine": {"label": "Mine", "categorie": "source", "produit": ("fer", "charbon", "or", "pierre")},
+    "foret": {"label": "Bûcheron, forêt exploitée", "categorie": "source", "produit": ("bois",)},
+    "rucher": {"label": "Rucher", "categorie": "source", "produit": ("miel", "cire")},
+    "verger": {"label": "Verger", "categorie": "source", "produit": ("pomme", "cacao")},
     "carriere": {"label": "Carrière", "categorie": "source", "produit": ("pierre",)},
-    "rucher": {"label": "Rucher", "categorie": "source", "produit": ("cire",)},
-    "vignoble": {"label": "Vignoble", "categorie": "source", "produit": ("raisin",)},
-    "jardin_herbes": {"label": "Jardin d'herbes", "categorie": "source", "produit": ("herbes",)},
 
     # --- Civils ---
     # Logements : le joueur choisit maison ou immeuble (les lits ne se comptent pas)
-    "maison": {"label": "Maison", "categorie": "civil", "points": {"UC": 5}},
-    "immeuble": {"label": "Immeuble", "categorie": "civil", "points": {"UC": 10}},
+    "maison": {"label": "Maison", "categorie": "civil", "points": {"UC": 1}, "emplacements": 1},
+    "immeuble": {"label": "Immeuble", "categorie": "civil", "points": {"UC": 3}, "emplacements": 2},
 
     # --- Militaires ---
-    "caserne": {"label": "Caserne", "categorie": "militaire", "points": {"UM": 5}},
-    "tour": {"label": "Tour", "categorie": "militaire", "points": {"UM": 7}},
-    "forteresse": {"label": "Forteresse", "categorie": "militaire", "points": {"UM": 20}, "limite": "ville"},
+    "caserne": {"label": "Caserne", "categorie": "militaire", "points": {"UM": 1}, "emplacements": 1},
+    "forteresse": {"label": "Forteresse", "categorie": "militaire", "points": {"UM": 3}, "emplacements": 2},
 
     # --- Religieux ---
-    "cimetiere": {"label": "Cimetière", "categorie": "religieux", "points": {"UR": 1}, "champs": ("religion",)},
-    "chapelle": {"label": "Chapelle, sanctuaire", "categorie": "religieux", "points": {"UR": 2}, "champs": ("religion",)},
-    "monastere": {"label": "Monastère", "categorie": "religieux", "points": {"UR": 4, "UC": 2}, "champs": ("religion",)},
-    "temple": {"label": "Temple", "categorie": "religieux", "points": {"UR": 7}, "champs": ("religion",)},
-    "cathedrale": {"label": "Cathédrale", "categorie": "religieux", "points": {"UR": 15}, "limite": "ville", "champs": ("religion",)},
+    "eglise": {"label": "Église, chapelle, temple", "categorie": "religieux", "points": {"UR": 1}, "emplacements": 1,
+               "champs": ("religion",)},
+    "cathedrale": {"label": "Cathédrale", "categorie": "religieux", "points": {"UR": 3}, "emplacements": 2,
+                   "champs": ("religion",)},
 
-    # --- Bâtiments à bonus ---
-    "boulangerie": {"label": "Boulangerie", "categorie": "bonus", "accepte": ("ble",), "item": "pain"},
-    "taverne": {"label": "Taverne", "categorie": "bonus", "accepte": ("ble",), "item": "biere"},
-    "boucherie": {"label": "Boucherie", "categorie": "bonus", "accepte": ("betail",), "item": "viande"},
-    "tannerie": {"label": "Tannerie", "categorie": "bonus", "accepte": ("peaux",), "item": "cuir"},
-    "tisserand": {"label": "Atelier de tisserand", "categorie": "bonus", "accepte": ("laine",), "item": "etoffe"},
-    "menuiserie": {"label": "Menuiserie", "categorie": "bonus", "accepte": ("bois",), "item": "meubles"},
-    "poissonnerie": {"label": "Poissonnerie", "categorie": "bonus", "accepte": ("poisson",), "item": "salaisons"},
-    "forge": {"label": "Forge", "categorie": "bonus", "accepte": ("minerai",), "item": "armes"},
-    "ecurie": {"label": "Écurie", "categorie": "bonus", "accepte": ("chevaux",), "item": "montures"},
-    "archerie": {"label": "Archerie", "categorie": "bonus", "accepte": ("bois",), "item": "arcs"},
-    "tailleur_pierre": {"label": "Atelier de tailleur de pierre", "categorie": "bonus", "accepte": ("pierre",), "item": "pierre_taillee"},
-    "ciergerie": {"label": "Ciergerie", "categorie": "bonus", "accepte": ("cire",), "item": "cierges"},
-    "pressoir": {"label": "Pressoir", "categorie": "bonus", "accepte": ("raisin",), "item": "vin"},
-    "atelier_encens": {"label": "Atelier d'encens", "categorie": "bonus", "accepte": ("herbes",), "item": "encens"},
+    # --- Ateliers (2 items bruts pour 1 item fini, un ingrédient de plus pour un item complexe ; 1 habitant) ---
+    "tisserand": {"label": "Tisserand", "categorie": "bonus", "recettes": {
+        "habits": {"coton|laine": 2},
+        "habits_luxe": {"coton|laine": 2, "cuir": 1}}},
+    "forge": {"label": "Forge", "categorie": "bonus", "recettes": {
+        "armes": {"fer": 2},
+        "armes_lourdes": {"fer": 2, "charbon": 1},
+        "outils": {"fer": 2},
+        "outils_precis": {"fer": 2, "charbon": 1}}},
+    "boulangerie": {"label": "Boulangerie", "categorie": "bonus", "recettes": {
+        "pain": {"ble": 2},
+        "patisserie": {"ble": 2, "pomme|cacao|miel": 1},
+        "tarte": {"oeuf": 2, "citrouille": 1}}},
+    "taverne": {"label": "Taverne", "categorie": "bonus", "recettes": {
+        "biere": {"ble|pomme": 2},
+        "vin": {"raisin": 2, "bois": 1}}},
+    "confiserie": {"label": "Confiserie", "categorie": "bonus", "recettes": {
+        "bonbons": {"miel|sucre": 2, "pomme|cacao": 1}}},
+    "orfevrerie": {"label": "Orfèvrerie", "categorie": "bonus", "recettes": {
+        "bijoux": {"or": 1, "outils_precis": 1}}},
+    "ciergerie": {"label": "Ciergerie", "categorie": "bonus", "recettes": {
+        "bougie": {"cire": 2}}},
+    "archerie": {"label": "Archerie", "categorie": "bonus", "recettes": {
+        "arc": {"bois": 2},
+        "arbalete": {"bois": 2, "fer": 1}}},
+    "ecurie": {"label": "Écurie", "categorie": "bonus", "recettes": {
+        "chevaux": {"ble": 2}}},
+    "boucherie": {"label": "Boucherie", "categorie": "bonus", "recettes": {
+        "roti": {"viande": 2},
+        "saucisses": {"viande": 2, "pain": 1}}},
+    "poissonnerie": {"label": "Poissonnerie", "categorie": "bonus", "recettes": {
+        "soupe_poisson": {"poisson": 2},
+        "bouillabaisse": {"poisson": 2, "pain|patate": 1}}},
+    "fromagerie": {"label": "Fromagerie", "categorie": "bonus", "recettes": {
+        "fromage": {"lait": 2}}},
 
     # --- Spéciaux : économie ---
     "marche": {"label": "Marché", "categorie": "special", "effet": "Bâtiment RP, sans effet sur le score."},
     "entrepot": {"label": "Entrepôt, grenier", "categorie": "special",
                  "effet": f"Connexion coupée : ce qui passait par elle reste en alerte {ALERTE_ENTREPOT_JOURS_RP} jours RP au lieu de {ALERTE_JOURS_RP}, dans la ville qui le reçoit."},
-    "hotel_monnaies": {"label": "Hôtel des monnaies", "categorie": "special", "effet": "Nécessaire pour imprimer sa propre monnaie."},
+    "hotel_monnaies": {"label": "Banque, hôtel des monnaies", "categorie": "special", "effet": "Nécessaire pour frapper sa propre monnaie."},
     "relais": {"label": "Relais, caravansérail", "categorie": "special", "effet": "La distance d'une route repart de zéro au relais."},
     # --- Spéciaux : administration ---
     "hotel_de_ville": {"label": "Hôtel de ville", "categorie": "special", "limite": "ville", "item": "administration",
@@ -210,17 +259,17 @@ BATIMENTS = {
 BATIMENTS_BASE = dict(BATIMENTS)
 
 # Taux modifiables par les administrateurs : nom de la constante, libellé, bornes
-TAUX_MAX = 10                       # items d'une source, production d'un bâtiment à bonus, points : garde-fou de saisie
+TAUX_MAX = 10                       # items d'une source, production d'un atelier, points : garde-fou de saisie
 JOURS_RP_MAX = 60                   # délais d'alerte : garde-fou de saisie
 REGLAGES = {
     "places_par_source": {"constante": "PLACES_PAR_SOURCE", "label": "Items d'une source", "min": 1, "max": TAUX_MAX,
-                          "aide": "Items bruts qu'une source produit dans l'inventaire."},
-    "places_paturage_mixte": {"constante": "PLACES_PATURAGE_MIXTE", "label": "Items d'un pâturage de plusieurs espèces", "min": 1, "max": TAUX_MAX,
-                              "aide": "Un pâturage d'une seule espèce produit autant qu'une source."},
-    "production_max": {"constante": "PRODUCTION_MAX", "label": "Production d'un bâtiment à bonus", "min": 1, "max": TAUX_MAX,
-                       "aide": "Items qu'un bâtiment à bonus produit au plus (un item brut pris par item fini)."},
+                          "aide": "Items bruts, du type choisi, qu'une source produit dans l'inventaire."},
+    "production_max": {"constante": "PRODUCTION_MAX", "label": "Production d'un atelier", "min": 1, "max": TAUX_MAX,
+                       "aide": "Items qu'un atelier produit au plus, toutes recettes confondues."},
     "emplacements_par_batiment": {"constante": "EMPLACEMENTS_PAR_BATIMENT", "label": "Emplacements d'un bâtiment", "min": 1, "max": TAUX_MAX,
-                                  "aide": "Items finis ou complexes qu'un bâtiment civil, militaire ou religieux reçoit au plus."},
+                                  "aide": "Items reçus par un bâtiment civil, militaire ou religieux qui n'a pas ses propres emplacements."},
+    "cout_civil": {"constante": "COUT_CIVIL", "label": "Habitants d'une source ou d'un atelier", "min": 0, "max": TAUX_MAX,
+                   "aide": "UC que chaque source et chaque atelier prend à sa ville (ses travailleurs)."},
     "points_par_item": {"constante": "POINTS_PAR_ITEM", "label": "Points d'un item fini", "min": 0, "max": TAUX_MAX,
                         "aide": "UC, UM ou UR qu'un item fini rapporte au bâtiment qui le reçoit."},
     "points_par_item_complexe": {"constante": "POINTS_PAR_ITEM_COMPLEXE", "label": "Points d'un item complexe", "min": 0, "max": TAUX_MAX,
@@ -234,7 +283,7 @@ REGLAGES = {
 }
 REGLAGES_BASE = {cle: globals()[info["constante"]] for cle, info in REGLAGES.items()}
 
-# Types que le code nomme (calcul, connexions, occupations, capitale, pâturage) ou que des items finis renforcent :
+# Types que le code nomme (calcul, connexions, occupations, capitale, pâturage) ou que des items renforcent :
 # modifiables, mais pas supprimables
 TYPES_REQUIS = {"paturage", "port", "phare", "entrepot", "cartographe", "relais", "remparts", "hotel_de_ville", "maison_conseil"}
 
@@ -254,11 +303,32 @@ def batiment(type_: str) -> dict | None:
 def points_base(type_: str) -> dict:
     return dict((BATIMENTS.get(type_) or {}).get("points") or {})
 
+def cout_civil(type_: str) -> int:
+    """UC que le bâtiment prend à sa ville : ses travailleurs (sources et ateliers)."""
+    return COUT_CIVIL if (BATIMENTS.get(type_) or {}).get("categorie") in ("source", "bonus") else 0
+
+def points_calcul(type_: str) -> dict:
+    """Points de base du bâtiment dans le calcul : ceux du catalogue, moins les habitants qu'il emploie."""
+    points = points_base(type_)
+    cout = cout_civil(type_)
+    if cout:
+        points["UC"] = points.get("UC", 0) - cout
+    return points
+
+def alternatives(ingredient: str) -> tuple[str, ...]:
+    """Items qu'un ingrédient accepte : « coton|laine » -> ("coton", "laine")."""
+    return tuple(i for i in ingredient.split(SEPARATEUR) if i)
+
+def label_ingredient(ingredient: str) -> str:
+    labels = [ITEMS_BRUTS.get(i) or (item(i) or {}).get("label") or i for i in alternatives(ingredient)]
+    return " ou ".join(labels)
+
 def especes_valides(animaux: dict | None) -> list[str]:
     # Espèces connues d'au moins ANIMAUX_MIN animaux
     return [espece for espece, nombre in (animaux or {}).items() if espece in ESPECES and (nombre or 0) >= ANIMAUX_MIN]
 
 def items_bruts_produits(type_: str, animaux: dict | None = None) -> tuple[str, ...]:
+    """Items qu'une source peut produire (elle en choisit un) ; pâturage : ceux de ses espèces."""
     if type_ == "paturage":
         items = []
         for espece in especes_valides(animaux):
@@ -270,45 +340,47 @@ def places_source(type_: str, animaux: dict | None = None) -> int:
     info = BATIMENTS.get(type_) or {}
     if info.get("categorie") != "source":
         return 0
-    places = info.get("places") or PLACES_PAR_SOURCE
-    if type_ == "paturage":
-        especes = especes_valides(animaux)
-        if not especes:
-            return 0
-        return places if len(especes) == 1 else min(places, PLACES_PATURAGE_MIXTE)
-    return places
+    if type_ == "paturage" and not especes_valides(animaux):
+        return 0
+    return info.get("places") or PLACES_PAR_SOURCE
 
 def production_max(type_: str) -> int:
-    """Items qu'un bâtiment à bonus produit au plus : sa limite propre, sinon le taux général. « sources_max » est
-    l'ancien nom de la limite propre (page admin avant le système de production)."""
+    """Items qu'un atelier produit au plus, toutes recettes confondues : sa limite propre, sinon le taux général."""
     info = BATIMENTS.get(type_) or {}
     if info.get("categorie") != "bonus":
         return 0
-    return info.get("production_max") or info.get("sources_max") or PRODUCTION_MAX
+    return info.get("production_max") or PRODUCTION_MAX
+
+def emplacements(type_: str) -> int:
+    """Items qu'un bâtiment civil, militaire ou religieux reçoit au plus."""
+    info = BATIMENTS.get(type_) or {}
+    return info.get("emplacements") or EMPLACEMENTS_PAR_BATIMENT
+
+def recettes(type_: str) -> dict[str, dict[str, int]]:
+    """Recettes d'un atelier : { item produit : { ingrédient : nombre } } (seulement les items connus)."""
+    info = BATIMENTS.get(type_) or {}
+    if info.get("categorie") != "bonus":
+        return {}
+    return {produit: dict(besoins) for produit, besoins in (info.get("recettes") or {}).items() if item(produit) and besoins}
 
 def item_fini(type_: str) -> str | None:
-    # Item produit par un bâtiment à bonus ou un spécial sans source (fini ou complexe)
-    return (BATIMENTS.get(type_) or {}).get("item")
+    """Item d'un spécial sans source ; atelier : son premier item (les autres viennent de `recettes`)."""
+    info = BATIMENTS.get(type_) or {}
+    if info.get("categorie") == "bonus":
+        return next(iter(recettes(type_)), None)
+    return info.get("item")
 
 def item(cle: str) -> dict | None:
-    """Item fini ou complexe (libellé, donne_a, unite ; recette pour un complexe)."""
+    """Item fini ou complexe (libellé, donne_a, unite)."""
     return ITEMS_FINIS.get(cle) or ITEMS_COMPLEXES.get(cle)
 
 def est_complexe(cle: str | None) -> bool:
     return cle in ITEMS_COMPLEXES
 
-def entrees(type_: str) -> dict[str, int]:
-    """Ce qu'un bâtiment à bonus prend dans l'inventaire pour produire un item : { item: nombre }. Item fini : 1 item
-    brut, le premier qu'il accepte (le choix entre plusieurs viendra avec la déclaration, lot 4) ; item complexe : sa
-    recette."""
-    info = BATIMENTS.get(type_) or {}
-    produit = info.get("item")
-    if info.get("categorie") != "bonus" or not produit:
-        return {}
-    if est_complexe(produit):
-        return dict(ITEMS_COMPLEXES[produit].get("recette") or {})
-    accepte = info.get("accepte") or ()
-    return {accepte[0]: 1} if accepte else {}
+def entrees(type_: str, produit: str | None = None) -> dict[str, int]:
+    """Ce qu'un atelier prend dans l'inventaire pour produire un `produit` (son premier item par défaut) : sa recette."""
+    produit = produit or item_fini(type_)
+    return dict(recettes(type_).get(produit) or {})
 
 def valeur_item(cle: str) -> int:
     """Points qu'un item rapporte au bâtiment qui le reçoit (avant les occupations)."""
@@ -327,8 +399,14 @@ def est_producteur(type_: str) -> bool:
     return (BATIMENTS.get(type_) or {}).get("categorie") == "bonus" or produit_sans_source(type_)
 
 def renforce(type_: str) -> tuple[str, ...]:
-    info = item(item_fini(type_) or "")
-    return info["donne_a"] if info else ()
+    """Bâtiments que renforcent les items produits (toutes recettes d'un atelier)."""
+    produits = list(recettes(type_)) or [item_fini(type_)]
+    cibles = []
+    for produit in produits:
+        for cible in (item(produit or "") or {}).get("donne_a") or ():
+            if cible not in cibles:
+                cibles.append(cible)
+    return tuple(cibles)
 
 def receveurs() -> set[str]:
     # Types qui peuvent recevoir des items finis ou complexes
@@ -348,14 +426,19 @@ def types_requis() -> set[str]:
     return TYPES_REQUIS | receveurs() | {"maison", "immeuble"}
 
 def lire_item_complexe(definition) -> dict | None:
-    """Définition d'un item complexe rangée en JSON (scorecatalogueitems), ou None si elle est incomplète."""
+    """Définition d'un item complexe rangée en JSON (scorecatalogueitems), ou None si elle est incomplète. Sa recette
+    est dans l'atelier qui le produit (« recettes »)."""
     if not isinstance(definition, dict) or not definition.get("label") or definition.get("unite") not in UNITES:
         return None
-    recette = definition.get("recette")
-    if not isinstance(recette, dict) or not recette:
-        return None
-    return {"label": definition["label"], "recette": {k: int(v) for k, v in recette.items()},
-            "donne_a": tuple(definition.get("donne_a") or ()), "unite": definition["unite"]}
+    return {"label": definition["label"], "donne_a": tuple(definition.get("donne_a") or ()), "unite": definition["unite"]}
+
+def _lire_definition(definition: dict) -> dict:
+    """Définition d'un bâtiment relue du JSON : listes en tuples, recettes en dictionnaires d'entiers."""
+    lue = {cle: tuple(v) if isinstance(v, list) else v for cle, v in definition.items()}
+    if isinstance(lue.get("recettes"), dict):
+        lue["recettes"] = {produit: {ingredient: int(n) for ingredient, n in (besoins or {}).items()}
+                           for produit, besoins in lue["recettes"].items() if isinstance(besoins, dict)}
+    return lue
 
 def appliquer_reglages(lignes, reglages, items=()) -> None:
     """Bâtiments ajoutés, modifiés ou retirés (lignes de scorecataloguebatiments : type, definition JSON, supprime),
@@ -383,7 +466,7 @@ def appliquer_reglages(lignes, reglages, items=()) -> None:
         except (TypeError, ValueError):
             continue
         if isinstance(definition, dict) and definition.get("label") and definition.get("categorie") in CATEGORIES:
-            batiments[ligne.type] = {cle: tuple(v) if isinstance(v, list) else v for cle, v in definition.items()}
+            batiments[ligne.type] = _lire_definition(definition)
     valeurs = dict(REGLAGES_BASE)
     for reglage in reglages:
         if reglage.cle in REGLAGES:
@@ -412,24 +495,26 @@ def catalogue_public() -> dict:
     """Le catalogue tel que le site le lit (GET /api/score-rp/catalogue)."""
     batiments = []
     for cle, info in BATIMENTS.items():
-        produit = info.get("item")
+        categorie = info["categorie"]
         batiments.append({
             "type": cle,
             "label": info["label"],
-            "categorie": info["categorie"],
+            "categorie": categorie,
             "points": points_base(cle),
+            "cout_civil": cout_civil(cle),
             "limite": info.get("limite"),
             "produit": list(info.get("produit") or ()),
-            "accepte": list(info.get("accepte") or ()),
-            "item": produit,
+            "item": item_fini(cle),
+            "recettes": [{"item": produit, "entrees": besoins, "complexe": est_complexe(produit)}
+                         for produit, besoins in recettes(cle).items()],
             "renforce": list(renforce(cle)),
-            "entrees": entrees(cle),
             "sans_source": produit_sans_source(cle),
             "champs": list(info.get("champs") or ()),
             "effet": info.get("effet"),
             "propose": bool(info.get("propose")),
-            "places": (info.get("places") or PLACES_PAR_SOURCE) if info["categorie"] == "source" else None,  # pâturage : une espèce
+            "places": (info.get("places") or PLACES_PAR_SOURCE) if categorie == "source" else None,
             "production_max": production_max(cle) or None,
+            "emplacements": emplacements(cle) if categorie in ("civil", "militaire", "religieux") else None,
         })
     return {
         "categories": CATEGORIES,
@@ -438,8 +523,8 @@ def catalogue_public() -> dict:
         "items_finis": [{"item": cle, "label": info["label"], "donne_a": list(info["donne_a"]), "unite": info["unite"],
                          "sans_source": bool(info.get("sans_source")), "points": valeur_item(cle)}
                         for cle, info in ITEMS_FINIS.items()],
-        "items_complexes": [{"item": cle, "label": info["label"], "recette": dict(info.get("recette") or {}),
-                             "donne_a": list(info["donne_a"]), "unite": info["unite"], "points": valeur_item(cle)}
+        "items_complexes": [{"item": cle, "label": info["label"], "donne_a": list(info["donne_a"]), "unite": info["unite"],
+                             "points": valeur_item(cle)}
                             for cle, info in ITEMS_COMPLEXES.items()],
         "especes": [{"espece": cle, "label": info["label"], "items": list(info["items"])} for cle, info in ESPECES.items()],
         "connexions": [{"type": cle, **info} for cle, info in CONNEXIONS.items()],
@@ -450,9 +535,9 @@ def catalogue_public() -> dict:
             "part_item_occupe": PART_ITEM_OCCUPE,
             "part_occupee": PART_OCCUPEE,
             "places_par_source": PLACES_PAR_SOURCE,
-            "places_paturage_mixte": PLACES_PATURAGE_MIXTE,
             "production_max": PRODUCTION_MAX,
             "emplacements_par_batiment": EMPLACEMENTS_PAR_BATIMENT,
+            "cout_civil": COUT_CIVIL,
             "alerte_jours_rp": ALERTE_JOURS_RP,
             "alerte_entrepot_jours_rp": ALERTE_ENTREPOT_JOURS_RP,
             "animaux_min": ANIMAUX_MIN,

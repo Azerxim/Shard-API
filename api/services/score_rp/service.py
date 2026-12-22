@@ -258,23 +258,35 @@ def _batiment_infos(b: models.ScoreBatiments, resultat: dict, etat: Etat, religi
         "actif": calcul.get("actif", False),
         "points": calcul.get("points") or {},
     }
+    if info.get("categorie") in ("source", "bonus"):
+        infos["cout_civil"] = cat.cout_civil(b.type)
     if details:
         if "production" in calcul:
-            # Source : ce qu'elle produit dans l'inventaire ; pâturage : sa répartition déclarée
+            # Source : ce qu'elle produit dans l'inventaire (le type choisi) et ce qu'elle pourrait produire
             infos["production"] = calcul["production"]
-            if b.type == "paturage":
-                infos["repartition"] = {p.item: p.quantite for p in etat.productions if p.batiment_id == b.id}
+        if info.get("categorie") == "source":
+            infos["produits_possibles"] = [{"item": i, "label": label_item(i)}
+                                           for i in cat.items_bruts_produits(b.type, lire_animaux(b.animaux))]
         if info.get("categorie") == "bonus":
-            production = next((p for p in etat.productions if p.batiment_id == b.id), None)
-            etat_production = resultat["productions"].get(production.id, {}) if production else {}
-            infos.update({"item": cat.item_fini(b.type), "entrees": cat.entrees(b.type),
-                          "quantite": production.quantite if production else 0, "produits": calcul.get("produits", 0),
-                          "production_max": calcul.get("production_max", cat.production_max(b.type)),
-                          "statut": etat_production.get("statut")})
+            declarees = {p.item: p for p in etat.productions if p.batiment_id == b.id}
+            recettes = []
+            for produit, besoins in cat.recettes(b.type).items():
+                ligne = declarees.get(produit)
+                detail = resultat["productions"].get(ligne.id, {}) if ligne else {}
+                recettes.append({"item": produit, "label": label_item(produit), "complexe": cat.est_complexe(produit),
+                                 "points": cat.valeur_item(produit), "unite": (cat.item(produit) or {}).get("unite"),
+                                 "entrees": [{"ingredient": ing, "label": cat.label_ingredient(ing), "nombre": n}
+                                             for ing, n in besoins.items()],
+                                 "quantite": ligne.quantite if ligne else 0, "produits": detail.get("produits", 0),
+                                 "statut": detail.get("statut")})
+            statuts = [r["statut"] for r in recettes if r["statut"]]
+            pire = next((st for st in ("manque", "suspendue", "partielle", "alerte") if st in statuts), "servie" if statuts else None)
+            infos.update({"recettes": recettes, "quantite": calcul.get("quantite", 0), "produits": calcul.get("produits", 0),
+                          "production_max": calcul.get("production_max", cat.production_max(b.type)), "statut": pire})
         if cat.produit_sans_source(b.type):
             infos["item"] = cat.item_fini(b.type)
         if b.type in cat.receveurs():
-            infos["emplacements"] = cat.EMPLACEMENTS_PAR_BATIMENT
+            infos["emplacements"] = cat.emplacements(b.type)
             infos["items_recus"] = calcul.get("items_recus", 0)
             infos["receptions"] = [{"id": r.id, "item": r.item, "label": label_item(r.item),
                                     **{cle: resultat["receptions"].get(r.id, {}).get(cle) for cle in ("statut", "points", "unite", "degrade")}}
@@ -455,7 +467,7 @@ def _champ(cle: str, label: str, avant, apres) -> dict:
     return {"champ": cle, "label": label, "format": "valeur", "avant": avant, "apres": apres}
 
 def _compte_items(besoins: dict[str, int]) -> str:
-    return ", ".join(f"{n} × {label_item(item)}" for item, n in besoins.items() if n > 0)
+    return ", ".join(f"{n} × {cat.label_ingredient(item)}" for item, n in besoins.items() if n > 0)
 
 def _message_manque(db: Session, perte: dict, etat: Etat, resultat: dict) -> str:
     """« Forge du Val : il manque 1 × Minerai dans l'inventaire » (ou « … dans une ville coupée »)."""
@@ -464,7 +476,7 @@ def _message_manque(db: Session, perte: dict, etat: Etat, resultat: dict) -> str
     if genre == "productions":
         production = next(p for p in etat.productions if p.id == ident)
         b = db.get(models.ScoreBatiments, production.batiment_id)
-        besoins = {item: n * (detail["quantite"] - detail["produits"]) for item, n in cat.entrees(b.type).items()} if b else {}
+        besoins = {item: n * (detail["quantite"] - detail["produits"]) for item, n in cat.entrees(b.type, production.item).items()} if b else {}
         qui = f"« {b.nom} »" if b else "Une production"
     elif genre == "receptions":
         reception = next(r for r in etat.receptions if r.id == ident)
@@ -538,19 +550,12 @@ def _receptions_de(db: Session, batimentID: int) -> list[models.ScoreReceptions]
     R = models.ScoreReceptions
     return db.exec(select(R).where(R.receveur_id == batimentID).order_by(R.id)).all()
 
-def _elaguer_repartition(db: Session, paturage: models.ScoreBatiments):
-    # Pâturage qui a changé d'animaux : la répartition garde les items encore produits, et pas plus que ses items
-    animaux = lire_animaux(paturage.animaux)
-    produits = cat.items_bruts_produits(paturage.type, animaux)
-    restant = cat.places_source(paturage.type, animaux)
+def _elaguer_choix(db: Session, paturage: models.ScoreBatiments):
+    # Pâturage qui a changé d'animaux : son item choisi n'est gardé que si ses espèces le produisent encore
+    produits = cat.items_bruts_produits(paturage.type, lire_animaux(paturage.animaux))
     for ligne in _productions_de(db, paturage.id):
-        if ligne.item not in produits or restant <= 0:
+        if ligne.item not in produits:
             db.delete(ligne)
-            continue
-        if ligne.quantite > restant:
-            ligne.quantite = restant
-            db.add(ligne)
-        restant -= ligne.quantite
 
 def creer_batiment(db: Session, user, body: dict) -> dict:
     ville = crud.get_ville_by_id(db, body.get("ville_id") or 0)
@@ -595,7 +600,7 @@ def modifier_batiment(db: Session, user, batimentID: int, body: dict) -> dict:
         db.add(batiment)
         db.flush()
         if batiment.type == "paturage":
-            _elaguer_repartition(db, batiment)
+            _elaguer_choix(db, batiment)
 
     _appliquer(db, ville.civilisation_id, modifier)
     db.refresh(batiment)
@@ -625,33 +630,38 @@ def _production_texte(lignes) -> str | None:
     return ", ".join(f"{l.quantite} × {label_item(l.item)}" for l in lignes) or None
 
 def definir_production(db: Session, user, batimentID: int, body: dict) -> dict:
-    """Bâtiment à bonus : { quantite } (0 : il ne produit plus) ; pâturage : { repartition: { item: nombre } } (vide :
-    à parts égales). Refusé si l'inventaire ne suffit pas."""
+    """Atelier : { productions: { item: quantité } } (PRODUCTION_MAX items en tout ; 0 ou absent : il ne le produit
+    pas) ; source : { item } (le type d'item brut qu'elle produit, parmi les possibles). Refusé si l'inventaire ne suffit
+    pas."""
     batiment, ville = _require_batiment(db, user, batimentID)
     info = cat.batiment(batiment.type) or {}
     anciennes = _productions_de(db, batiment.id)
     avant = _production_texte(anciennes)
     if info.get("categorie") == "bonus":
         maximum = cat.production_max(batiment.type)
-        quantite = _entier(body, "quantite", 0, maximum, f"{info['label']} produit de 0 à {maximum} items")
-        voulues = {cat.item_fini(batiment.type): quantite} if quantite else {}
-    elif batiment.type == "paturage":
-        repartition = body.get("repartition") or {}
-        animaux = lire_animaux(batiment.animaux)
-        produits = cat.items_bruts_produits(batiment.type, animaux)
-        places = cat.places_source(batiment.type, animaux)
-        if not isinstance(repartition, dict) or any(item not in produits for item in repartition):
-            raise HTTPException(status_code=400, detail="Le pâturage ne produit que les items de ses espèces")
+        demandees = body.get("productions")
+        if not isinstance(demandees, dict):
+            raise HTTPException(status_code=400, detail="Indiquez ce que produit l'atelier, recette par recette")
+        recettes = cat.recettes(batiment.type)
         voulues = {}
-        for item, nombre in repartition.items():
-            if not isinstance(nombre, int) or isinstance(nombre, bool) or nombre < 0:
-                raise HTTPException(status_code=400, detail="Répartition invalide")
+        for item, nombre in demandees.items():
+            if item not in recettes:
+                raise HTTPException(status_code=400, detail=f"{info['label']} ne produit pas : {label_item(item)}")
+            if not isinstance(nombre, int) or isinstance(nombre, bool) or not 0 <= nombre <= maximum:
+                raise HTTPException(status_code=400, detail=f"{label_item(item)} : un nombre de 0 à {maximum}")
             if nombre:
                 voulues[item] = nombre
-        if sum(voulues.values()) > places:
-            raise HTTPException(status_code=400, detail=f"Le pâturage produit {places} items en tout")
+        if sum(voulues.values()) > maximum:
+            raise HTTPException(status_code=400, detail=f"{info['label']} produit au plus {maximum} items en tout")
+    elif info.get("categorie") == "source":
+        produits = cat.items_bruts_produits(batiment.type, lire_animaux(batiment.animaux))
+        item = body.get("item")
+        if item not in produits:
+            raise HTTPException(status_code=400, detail=f"{info['label']} produit l'un de ces items : "
+                                + ", ".join(label_item(i) for i in produits))
+        voulues = {item: cat.places_source(batiment.type, lire_animaux(batiment.animaux))}
     else:
-        raise HTTPException(status_code=400, detail="Seuls un bâtiment à bonus et un pâturage déclarent ce qu'ils produisent")
+        raise HTTPException(status_code=400, detail="Seuls une source et un atelier déclarent ce qu'ils produisent")
 
     def remplacer():
         # Une ligne qui reste garde son ancienneté (l'ordre de service)
@@ -671,15 +681,16 @@ def definir_production(db: Session, user, batimentID: int, body: dict) -> dict:
     return score_ville(db, user, ville.id)
 
 def definir_receptions(db: Session, user, batimentID: int, items: list) -> dict:
-    """Items finis ou complexes que reçoit un bâtiment civil, militaire ou religieux (EMPLACEMENTS_PAR_BATIMENT au
-    plus ; le même peut revenir). Refusé si l'inventaire ne suffit pas."""
+    """Items finis ou complexes que reçoit un bâtiment civil, militaire ou religieux (ses emplacements au plus ; le même
+    peut revenir). Refusé si l'inventaire ne suffit pas."""
     batiment, ville = _require_batiment(db, user, batimentID)
     if batiment.type not in cat.receveurs():
         raise HTTPException(status_code=400, detail=f"{label_batiment(batiment)} ne reçoit pas d'items")
     if not isinstance(items, list) or any(not isinstance(i, str) for i in items):
         raise HTTPException(status_code=400, detail="Liste d'items invalide")
-    if len(items) > cat.EMPLACEMENTS_PAR_BATIMENT:
-        raise HTTPException(status_code=400, detail=f"Un bâtiment reçoit au plus {cat.EMPLACEMENTS_PAR_BATIMENT} items")
+    place = cat.emplacements(batiment.type)
+    if len(items) > place:
+        raise HTTPException(status_code=400, detail=f"{label_batiment(batiment)} reçoit au plus {place} item{'s' if place > 1 else ''}")
     for item in items:
         info = cat.item(item)
         if info is None or batiment.type not in info["donne_a"]:
@@ -1262,7 +1273,8 @@ def detacher_ville_du_commerce(db: Session, villeID: int):
 CAPITALES = ("hotel_de_ville", "maison_conseil")
 
 def habitants(score: dict) -> int:
-    return int(math.floor(score.get("UC") or 0))
+    # Une ville d'ateliers sans logements a des UC négatives : aucun habitant, pas moins
+    return max(0, int(math.floor(score.get("UC") or 0)))
 
 def soldats(score: dict) -> int:
     return int(math.floor(score.get("UM_retenues") or 0))

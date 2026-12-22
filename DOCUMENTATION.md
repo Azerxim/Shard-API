@@ -810,8 +810,8 @@ ville supprimée est simplement détachée.
 | GET | `/armees` | — | `{ id de ville: soldats }` des villes publiques des civilisations publiques (popups de Shard-Maps) |
 | POST | `/batiments` | Dirigeants de la civilisation, modérateurs RP, admins | Déclare `{ ville_id, type, nom, lits?, religion_id?, animaux?, interieur_remparts? }` |
 | PUT / DELETE | `/batiments/{ID}` | Idem | Modifie (ni type ni ville) ou supprime |
-| PUT | `/batiments/{ID}/production` | Idem | Bâtiment à bonus : `{ quantite }` (0 à son maximum, 0 : ne produit plus) ; pâturage : `{ repartition: { item: nombre } }` (vide : à parts égales). Refusé s'il manque des items |
-| PUT | `/batiments/{ID}/receptions` | Idem | Bâtiment civil, militaire ou religieux : `{ items: [item…] }` (2 au plus, le même peut revenir). Refusé s'il manque des items |
+| PUT | `/batiments/{ID}/production` | Idem | Atelier : `{ productions: { item: nombre } }` (une recette par item, son maximum en tout ; vide : ne produit plus) ; source : `{ item }` (le type d'item brut, parmi les siens ou ceux des espèces d'un pâturage). Refusé s'il manque des items |
+| PUT | `/batiments/{ID}/receptions` | Idem | Bâtiment civil, militaire ou religieux : `{ items: [item…] }` (ses emplacements au plus, le même peut revenir). Refusé s'il manque des items |
 | GET | `/connexions/destinations/{VilleID}` | Dirigeants, modérateurs RP | Villes que l'on peut relier (même civilisation, villes publiques des autres), avec la distance |
 | POST | `/connexions` | Dirigeants de la ville `ville_id`, modérateurs RP | `{ ville_id, autre_ville_id, type: route\|maritime, nom?, longueur, relais?, caravanier?, bateau_a?, bateau_b? }` ; proposée si l'autre ville est d'une autre civilisation |
 | PUT / DELETE | `/connexions/{ID}` | Dirigeants des deux côtés, modérateurs RP | Modifie (ni type ni villes) ou supprime ; `?depuis=` : ville dont renvoyer le score |
@@ -821,24 +821,25 @@ ville supprimée est simplement détachée.
 | POST | `/cessions` | Dirigeants du cédant, modérateurs RP | `{ ville_id, acheteur_id, acheteur_ville_id?, item, nombre, fin_rp }` : cède des items libres du réseau de `ville_id` jusqu'à la date RP `fin_rp` |
 | POST | `/cessions/{ID}/annuler` | Dirigeants de l'acheteur, modérateurs RP | L'acheteur y renonce ; le cédant attend la date fixée |
 | GET | `/admin/catalogue` | Admins | Catalogue pour la page « Bâtiments du score RP » : bâtiments (origine, modifié, déclarés, requis), bâtiments retirés, items complexes, taux |
-| POST | `/admin/batiments` | Admins | Ajoute un type `{ type, label, categorie, points?, limite?, produit?, places?, accepte?, production_max?, item?, effet? }` (`item` : fini ou complexe) |
+| POST | `/admin/batiments` | Admins | Ajoute un type `{ type, label, categorie, points?, limite?, produit?, places?, recettes?, production_max?, emplacements?, item?, effet? }` ; `recettes` d'un atelier : `{ item produit: { ingrédient: nombre } }`, un ingrédient `a\|b` se prend au choix |
 | PUT / DELETE | `/admin/batiments/{Type}` | Admins | Modifie (pas la catégorie) ou supprime (refusé si déclaré dans une ville ou nécessaire aux règles) |
 | POST | `/admin/batiments/{Type}/retablir` | Admins | Rend à un bâtiment du code sa valeur d'origine (ou le remet au catalogue) |
-| POST | `/admin/items` | Admins | Ajoute un item complexe `{ item, label, recette: { item fini: nombre }, donne_a: [type…], unite }` |
-| PUT / DELETE | `/admin/items/{Item}` | Admins | Modifie ou supprime (refusé s'il est produit par un type ou déclaré dans une ville) |
-| PUT | `/admin/reglages` | Admins | `{ valeurs: { places_par_source?, places_paturage_mixte?, production_max?, emplacements_par_batiment?, points_par_item?, points_par_item_complexe?, points_par_item_sans_source?, alerte_jours_rp?, alerte_entrepot_jours_rp? } }` |
+| POST | `/admin/items` | Admins | Ajoute un item complexe `{ item, label, donne_a: [type…], unite }` (sa recette se donne dans l'atelier qui le produit) |
+| PUT / DELETE | `/admin/items/{Item}` | Admins | Modifie ou supprime (refusé pour un item du code, ou s'il est produit par un atelier ou reçu dans une ville) |
+| PUT | `/admin/reglages` | Admins | `{ valeurs: { places_par_source?, production_max?, emplacements_par_batiment?, cout_civil?, points_par_item?, points_par_item_complexe?, points_par_item_sans_source?, alerte_jours_rp?, alerte_entrepot_jours_rp? } }` |
 
 Catalogue administré : `score_rp/catalogue.py` donne les valeurs de base ; les tables `scorecataloguebatiments`
 (bâtiments ajoutés, modifiés ou retirés), `scorecatalogueitems` (items complexes : `item`, `definition` JSON) et
 `scorereglages` (taux) les ajustent, relues avant chaque requête
-(`service.rafraichir_catalogue`, avec les monuments retenus). Une source ou un bâtiment à bonus peut avoir son propre
-taux (`places`, `production_max`), sinon le taux général. Baisser un taux ne supprime rien : ce qui ne peut plus être
+(`service.rafraichir_catalogue`, avec les monuments retenus). Une source, un atelier ou un bâtiment qui reçoit des
+items peut avoir son propre taux (`places`, `production_max`, `emplacements`), sinon le taux général. Chaque source et
+chaque atelier retire `cout_civil` UC à sa ville (ses travailleurs) ; les UC d'une ville ne descendent pas sous zéro. Baisser un taux ne supprime rien : ce qui ne peut plus être
 produit passe en manque.
 
 Système de production (`docs/PLAN_PRODUCTION.md` de Shard-2) : chaque réseau de villes reliées a un inventaire
 (`score_rp/calcul.py`, sans effet de bord). `scoreproductions` (`batiment_id`, `item`, `quantite`) dit ce qu'un
-bâtiment à bonus produit, ou comment un pâturage de plusieurs espèces répartit ses items ; `scorereceptions`
-(`receveur_id`, `item`, 2 lignes au plus par bâtiment) ce qu'un bâtiment civil, militaire ou religieux reçoit ;
+atelier produit (une ligne par recette), ou le type d'item brut d'une source (une ligne ; sans ligne, son premier
+item) ; `scorereceptions` (`receveur_id`, `item`, ses emplacements au plus) ce qu'un bâtiment civil, militaire ou religieux reçoit ;
 `scorecessions` cède `nombre` items (`item`) du réseau de `cedant_ville_id` à celui de `acheteur_ville_id`. Le calcul
 va des items bruts aux finis puis aux complexes ; à chaque étage, les cessions données sont servies d'abord, puis les
 productions et les réceptions dans l'ordre de leur déclaration. Une demande prend dans sa ville, puis dans son réseau,
@@ -850,7 +851,10 @@ une cession ne prend que des items libres. Les autres demandes privées d'items 
 Migrations du système (une fois chacune, notées dans `migrationsfaites`, sauvegarde avant) :
 `passer_au_systeme_de_production` a vidé les anciennes liaisons et cessions, qui étaient des données de test, et
 renommé le jardin de simples en jardin d'herbes ; `supprimer_anciennes_liaisons` supprime les tables `scorealimentations`
-et `scoreitems` et la colonne `scorecessions.batiment_id`.
+et `scoreitems` et la colonne `scorecessions.batiment_id` ; `equilibrage_temperance` passe à l'équilibrage du tableur
+« Minecraft tempérance » : tour → caserne, chapelle, cimetière et monastère → église, temple → cathédrale, vignoble →
+champ (raisin), anciens ateliers retirés, items renommés (minerai → fer, cierges → bougie…), productions des sources
+remises au premier item, réglages et surcharges admin des anciens types supprimés.
 
 Connexions (lot 6) : entre deux villes d'une même civilisation, une connexion ouverte et valide additionne leurs
 points ; entre deux civilisations, elle sert au commerce. Règles vérifiées aux deux bouts : cartographe au-delà de 500

@@ -17,17 +17,20 @@ Déroulé de `calculer` :
    reçoit a un entrepôt non occupé. Au-delà, ce qui passait par elle est suspendu. Les composantes reliées par une
    connexion occupée se partagent 50 % de leurs points (« ensemble »), comme avant.
 3. Inventaire, par étage d'items : bruts, puis finis, puis complexes. À chaque étage :
-   - entrées : sources (étage brut), bâtiments à bonus servis à l'étage d'avant, spéciaux sans source (étage fini) ;
+   - entrées : sources (étage brut : PLACES_PAR_SOURCE items du type choisi, le premier possible si rien n'est
+     déclaré), productions des ateliers servies à un étage d'avant, spéciaux sans source (étage fini) ;
    - sorties, dans cet ordre : cessions données (réservées d'abord, pour que le score de l'acheteur ne dépende pas de
-     ce que le cédant fait ensuite), puis productions des bâtiments à bonus qui prennent cet étage, puis réceptions ;
+     ce que le cédant fait ensuite), puis productions des ateliers dont la recette prend cet étage (l'étage le plus
+     haut de ses ingrédients ; un ingrédient « a|b » se prend parmi a ou b), puis réceptions ;
      chaque groupe est servi dans l'ordre des identifiants (les plus anciennes déclarations d'abord) ;
    - chaque demande prend d'abord dans son réseau (sa ville d'abord), puis par une connexion en alerte ; elle préfère
      les items sains aux items dégradés. Rien n'est jamais pris deux fois : l'inventaire n'est jamais négatif.
    Un item est **dégradé** s'il vient d'un bâtiment occupé, d'un item dégradé, ou d'une cession passée par une liaison
    occupée : il ne rapporte que PART_ITEM_OCCUPE de sa valeur. Il est **en alerte** s'il a passé une connexion coupée
    ou occupée depuis peu : il compte encore, avec un avertissement.
-4. Points d'un bâtiment = base + items reçus (catalogue.valeur_item, moitié si dégradé) ; occupé, il ne rapporte que
-   50 %. Les UR vont à la religion du bâtiment.
+4. Points d'un bâtiment = base (moins COUT_CIVIL UC pour une source ou un atelier, ses travailleurs) + items reçus
+   (catalogue.valeur_item, moitié si dégradé) ; occupé, il ne rapporte que 50 %. Les UR vont à la religion du
+   bâtiment.
 5. Totaux par ville, par groupe (UM plafonnées à 75 % des UC du groupe) et par civilisation ; inventaire de chaque
    réseau ; état de chaque production, réception et cession.
 
@@ -64,7 +67,7 @@ class Batiment:
 
 @dataclass
 class Production:
-    # Bâtiment à bonus : son item et la quantité déclarée ; pâturage : un item de sa répartition et sa part
+    # Atelier : un item de ses recettes et la quantité déclarée ; source : l'item brut choisi (quantité ignorée)
     id: int
     batiment_id: int
     item: str
@@ -290,6 +293,11 @@ def etage(item: str | None) -> str | None:
         return "fini"
     return None
 
+def etage_recette(besoins: dict[str, int]) -> str | None:
+    """Étage où une recette se sert : le plus haut de ses ingrédients (« pain|patate » : fini)."""
+    rangs = [ETAGES.index(e) for ingredient in besoins for e in map(etage, cat.alternatives(ingredient)) if e]
+    return ETAGES[max(rangs)] if rangs else None
+
 @dataclass
 class _Unite:
     # Un item de l'inventaire : où il est, d'où il vient, ce qu'il est devenu
@@ -321,21 +329,23 @@ class _Inventaire:
             return 2
         return None
 
-    def _candidats(self, item: str, ville: int) -> list[tuple]:
+    def _candidats(self, ingredient: str, ville: int) -> list[tuple]:
+        items = set(cat.alternatives(ingredient))
         candidats = []
         for rang, unite in enumerate(self.unites):
-            if unite.prise is None and unite.item == item:
+            if unite.prise is None and unite.item in items:
                 niveau = self._niveau(ville, unite.ville_id)
                 if niveau is not None:
                     candidats.append((niveau == 2, unite.degrade, unite.alerte, niveau, rang, unite))
         return sorted(candidats, key=lambda c: c[:5])
 
     def prendre(self, besoins: dict[str, int], ville: int, usage: str) -> list[tuple[_Unite, bool]] | None:
-        """Prend d'un coup les items de `besoins` ({ item: nombre }) pour une demande faite depuis `ville`, ou rien
-        s'il en manque un. Renvoie [(item pris, passé par une connexion en alerte)]."""
+        """Prend d'un coup les items de `besoins` ({ ingrédient: nombre }, « a|b » au choix) pour une demande faite
+        depuis `ville`, ou rien s'il en manque un. Renvoie [(item pris, passé par une connexion en alerte)]."""
         choisis = []
-        for item, nombre in besoins.items():
-            candidats = self._candidats(item, ville)
+        for ingredient, nombre in besoins.items():
+            pris = {id(u) for u, _ in choisis}
+            candidats = [c for c in self._candidats(ingredient, ville) if id(c[5]) not in pris]
             if len(candidats) < nombre:
                 return None
             choisis += [(c[5], c[0] or c[5].alerte) for c in candidats[:nombre]]
@@ -346,8 +356,9 @@ class _Inventaire:
     def suspendu(self, besoins: dict[str, int], ville: int) -> bool:
         """Les items qui manquent sont-ils dans une ville coupée depuis trop longtemps (ils reviendraient avec la
         connexion) ?"""
-        for item, nombre in besoins.items():
-            libres = sum(1 for u in self.unites if u.prise is None and u.item == item
+        for ingredient, nombre in besoins.items():
+            items = set(cat.alternatives(ingredient))
+            libres = sum(1 for u in self.unites if u.prise is None and u.item in items
                          and self.toutes.get(ville) == self.toutes.get(u.ville_id))
             if libres < nombre:
                 return False
@@ -426,8 +437,8 @@ def calculer(etat: Etat) -> dict:
     commerce = liens_commerciaux(etat, valides)
 
     # --- 3. Déclarations : ce qui est en trop ou ne va pas est une anomalie ---
-    productions: dict[int, tuple[Production, int]] = {}   # bâtiment à bonus -> (production, quantité retenue)
-    repartitions: dict[int, list[Production]] = {}        # pâturage -> sa répartition
+    productions: dict[int, list[tuple[Production, int]]] = {}  # atelier -> [(production, quantité retenue)]
+    choix_sources: dict[int, str] = {}                         # source -> item brut choisi
     for p in sorted(etat.productions, key=lambda p: p.id):
         b = actifs.get(p.batiment_id)
         if b is None:
@@ -435,24 +446,30 @@ def calculer(etat: Etat) -> dict:
             continue
         info = cat.batiment(b.type)
         if info["categorie"] == "bonus":
-            if p.item != cat.item_fini(b.type) or not cat.entrees(b.type):
+            if p.item not in cat.recettes(b.type):
                 anomalie("production_incompatible", f"{info['label']} ne produit pas cet item.", production_id=p.id)
                 continue
-            if b.id in productions:
-                anomalie("production_double", f"{info['label']} : une seule production par bâtiment.", production_id=p.id)
+            lignes = productions.setdefault(b.id, [])
+            if any(autre.item == p.item for autre, _ in lignes):
+                anomalie("production_double", f"{info['label']} : une seule ligne par item produit.", production_id=p.id)
                 continue
             if (p.quantite or 0) < 1:
                 anomalie("production_quantite", "Une production compte au moins 1 item.", production_id=p.id)
                 continue
             maximum = cat.production_max(b.type)
-            if p.quantite > maximum:
-                anomalie("production_trop", f"{info['label']} produit au plus {maximum} items.", production_id=p.id)
-            productions[b.id] = (p, min(p.quantite, maximum))
-        elif cat.places_source(b.type, b.animaux) and b.type == "paturage":
-            if p.item not in cat.items_bruts_produits(b.type, b.animaux) or (p.quantite or 0) < 1:
-                anomalie("repartition_incompatible", "Le pâturage ne produit pas cet item.", production_id=p.id)
+            restant = maximum - sum(n for _, n in lignes)
+            if p.quantite > restant:
+                anomalie("production_trop", f"{info['label']} produit au plus {maximum} items en tout.", production_id=p.id)
+            if restant > 0:
+                lignes.append((p, min(p.quantite, restant)))
+        elif info["categorie"] == "source" and cat.places_source(b.type, b.animaux):
+            if p.item not in cat.items_bruts_produits(b.type, b.animaux):
+                anomalie("source_incompatible", f"{info['label']} ne produit pas cet item.", production_id=p.id)
                 continue
-            repartitions.setdefault(b.id, []).append(p)
+            if b.id in choix_sources:
+                anomalie("source_double", f"{info['label']} : un seul type d'item par source.", production_id=p.id)
+                continue
+            choix_sources[b.id] = p.item
         else:
             anomalie("production_incompatible", f"{info['label']} ne déclare pas de production.", production_id=p.id)
 
@@ -469,8 +486,10 @@ def calculer(etat: Etat) -> dict:
                      f"{(info_item or {}).get('label', r.item)} ne se donne pas à : {cat.batiment(receveur.type)['label']}.",
                      reception_id=r.id)
             continue
-        if recues.get(receveur.id, 0) >= cat.EMPLACEMENTS_PAR_BATIMENT:
-            anomalie("receveur_plein", f"Un bâtiment reçoit au plus {cat.EMPLACEMENTS_PAR_BATIMENT} items.", reception_id=r.id)
+        place = cat.emplacements(receveur.type)
+        if recues.get(receveur.id, 0) >= place:
+            anomalie("receveur_plein", f"{cat.batiment(receveur.type)['label']} reçoit au plus {place} item{'s' if place > 1 else ''}.",
+                     reception_id=r.id)
             continue
         recues[receveur.id] = recues.get(receveur.id, 0) + 1
         receptions.append(r)
@@ -493,27 +512,14 @@ def calculer(etat: Etat) -> dict:
         items = cat.items_bruts_produits(b.type, b.animaux)
         if not places or not items:
             continue
-        parts: dict[str, int] = {}
-        restant = places
-        for p in repartitions.get(b.id, []):
-            n = min(p.quantite, restant)
-            if p.quantite > restant:
-                anomalie("repartition_trop", f"Le pâturage produit {places} items en tout.", production_id=p.id)
-            parts[p.item] = parts.get(p.item, 0) + n
-            restant -= n
-        rang = 0
-        while restant > 0:  # le reste, à parts égales
-            parts[items[rang % len(items)]] = parts.get(items[rang % len(items)], 0) + 1
-            rang += 1
-            restant -= 1
-        production_sources[b.id] = parts
-        for item, n in parts.items():
-            for _ in range(n):
-                inventaire.ajouter(item, b.ville_id, ("batiment", b.id), degrade=b.occupe)
+        choisi = choix_sources.get(b.id) or items[0]
+        production_sources[b.id] = {choisi: places}
+        for _ in range(places):
+            inventaire.ajouter(choisi, b.ville_id, ("batiment", b.id), degrade=b.occupe)
 
     etats_productions, etats_receptions, etats_cessions = {}, {}, {}
     produits: dict[int, int] = {}
-    points: dict[int, dict] = {b.id: cat.points_base(b.type) for b in actifs.values()}
+    points: dict[int, dict] = {b.id: cat.points_calcul(b.type) for b in actifs.values()}
     for niveau in ETAGES:
         if niveau == "fini":
             for b in actifs.values():
@@ -541,11 +547,13 @@ def calculer(etat: Etat) -> dict:
             etats_cessions[c.id] = {"servies": servies, "nombre": c.nombre, "lien": lien,
                                     "statut": "sans_liaison" if lien is None else _statut(servies, c.nombre, alerte, suspendu)}
 
-        # Productions des bâtiments à bonus qui prennent cet étage
-        for bonus_id, (p, quantite) in sorted(productions.items(), key=lambda e: e[1][0].id):
+        # Productions des ateliers dont la recette prend cet étage, dans l'ordre des déclarations
+        lignes = sorted(((bonus_id, p, quantite) for bonus_id, liste in productions.items() for p, quantite in liste),
+                        key=lambda e: e[1].id)
+        for bonus_id, p, quantite in lignes:
             bonus = actifs[bonus_id]
-            besoins = cat.entrees(bonus.type)
-            if etage(next(iter(besoins))) != niveau:
+            besoins = cat.entrees(bonus.type, p.item)
+            if etage_recette(besoins) != niveau:
                 continue
             fait, alerte = 0, False
             for _ in range(quantite):
@@ -557,7 +565,7 @@ def calculer(etat: Etat) -> dict:
                                    degrade=bonus.occupe or any(u.degrade for u, _ in pris), alerte=par_alerte)
                 fait += 1
                 alerte = alerte or par_alerte
-            produits[bonus_id] = fait
+            produits[bonus_id] = produits.get(bonus_id, 0) + fait
             manque = {item: n * (quantite - fait) for item, n in besoins.items()}
             etats_productions[p.id] = {"batiment_id": bonus_id, "item": p.item, "quantite": quantite, "produits": fait,
                                        "statut": _statut(fait, quantite, alerte, inventaire.suspendu(manque, bonus.ville_id))}
@@ -595,12 +603,12 @@ def calculer(etat: Etat) -> dict:
         if b.id in production_sources:
             sortie["production"] = production_sources[b.id]
         if cat.batiment(b.type)["categorie"] == "bonus":
-            sortie["quantite"] = productions[b.id][1] if b.id in productions else 0
+            sortie["quantite"] = sum(n for _, n in productions.get(b.id, []))
             sortie["produits"] = produits.get(b.id, 0)
             sortie["production_max"] = cat.production_max(b.type)
         if b.type in cat.receveurs():
             sortie["items_recus"] = sum(1 for e in etats_receptions.values() if e["receveur_id"] == b.id and e["statut"] in ("servie", "alerte"))
-            sortie["emplacements"] = cat.EMPLACEMENTS_PAR_BATIMENT
+            sortie["emplacements"] = cat.emplacements(b.type)
         sortie_batiments[b.id] = sortie
 
     # --- 6. Groupes et plafond des soldats ---
@@ -622,7 +630,7 @@ def calculer(etat: Etat) -> dict:
             if autre != racine and ensemble[autre] == ensemble[racine]:
                 _ajouter_total(partages, propres[autre], cat.PART_PARTAGEE_OCCUPEE)
         _ajouter_total(effectif, partages)
-        plafond = cat.PLAFOND_SOLDATS * effectif["UC"]
+        plafond = max(0.0, cat.PLAFOND_SOLDATS * effectif["UC"])  # des ateliers sans logements : aucun soldat
         um_retenues = min(effectif["UM"], plafond)
         ratio_um[racine] = um_retenues / effectif["UM"] if effectif["UM"] else 1.0
         sortie_groupes.append({

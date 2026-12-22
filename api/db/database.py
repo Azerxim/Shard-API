@@ -257,6 +257,121 @@ def supprimer_anciennes_liaisons():
             noter_migration(connection, nom)
     print("Migration terminée : anciennes liaisons supprimées.")
 
+# Équilibrage « Les Ouvrages Tempérance » (document « Minecraft tempérance », 22 décembre 2026)
+EQUILIBRAGE_TYPES = {  # anciens types gardés sous un autre nom
+    "tour": "caserne", "cimetiere": "eglise", "chapelle": "eglise", "monastere": "eglise", "temple": "cathedrale",
+    "vignoble": "champ", "pressoir": "taverne",
+}
+EQUILIBRAGE_RETIRES = ("tannerie", "menuiserie", "tailleur_pierre", "atelier_encens", "jardin_herbes")
+EQUILIBRAGE_ITEMS = {  # items finis renommés (productions, réceptions, cessions)
+    "viande": "roti", "salaisons": "soupe_poisson", "arcs": "arc", "cierges": "bougie", "etoffe": "habits",
+}
+EQUILIBRAGE_BRUTS = {"minerai": "fer", "betail": "viande", "peaux": "cuir"}  # cessions d'items bruts
+EQUILIBRAGE_ANCIENS_TYPES = (  # bâtiments du code d'avant : leurs réglages de la page admin ne valent plus
+    "champ", "paturage", "foret", "pecherie", "mine", "carriere", "rucher", "vignoble", "jardin_herbes", "maison",
+    "immeuble", "caserne", "tour", "forteresse", "cimetiere", "chapelle", "monastere", "temple", "cathedrale",
+    "boulangerie", "taverne", "boucherie", "tannerie", "tisserand", "menuiserie", "poissonnerie", "forge", "ecurie",
+    "archerie", "tailleur_pierre", "ciergerie", "pressoir", "atelier_encens", "hotel_monnaies",
+)
+
+def appliquer_equilibrage_temperance():
+    """
+    Équilibrage des Ouvrages Tempérance (22 décembre 2026, docs/SCORE_RP.md) : sources de 6 items d'un type choisi,
+    ateliers à recettes, nouveaux bâtiments de base (maison 1 UC, immeuble 3 UC, caserne 1 UM, forteresse 3 UM,
+    église 1 UR, cathédrale 3 UR). Une seule fois (table migrationsfaites), sauvegarde de la base avant :
+    - tours en casernes ; cimetières, chapelles et monastères en églises ; temples en cathédrales ; vignobles en champs
+      de raisin ; pressoirs en tavernes (vin) ;
+    - tanneries, menuiseries, ateliers de tailleur de pierre et d'encens, jardins d'herbes supprimés, avec ce qu'ils
+      produisent et ce que leur occupation retenait ;
+    - productions des sources (anciennes répartitions des pâturages) supprimées : chaque source produit le premier
+      item possible jusqu'à ce que ses dirigeants en choisissent un autre ;
+    - items finis renommés (viande des boucheries en rôti, salaisons en soupe de poisson, étoffe en habits…), ceux
+      qui n'existent plus supprimés des productions, réceptions et cessions ;
+    - réglages de la page admin des anciens bâtiments du code et des taux qui ont changé de sens retirés ; les
+      ateliers ajoutés depuis la page admin reçoivent une recette (2 items bruts pour leur item).
+    """
+    import json
+    from sqlalchemy import inspect, text
+
+    nom = "equilibrage_temperance"
+    tables = set(inspect(engine).get_table_names())
+    if "migrationsfaites" not in tables or migration_faite(nom) or "scorebatiments" not in tables:
+        return
+    with engine.connect() as connection:
+        a_faire = sum(connection.execute(text(f"SELECT COUNT(*) FROM {t}")).scalar() or 0
+                      for t in ("scorebatiments", "scorecataloguebatiments", "scorereglages") if t in tables)
+    if a_faire:
+        print("Migration : équilibrage des Ouvrages Tempérance (bâtiments, items et réglages du score RP)...")
+        if backup_database("équilibrage des Ouvrages Tempérance") is None:
+            print("Migration annulée : sans sauvegarde, rien n'est changé.")
+            return
+    from ..services.score_rp import catalogue as cat
+    with engine.begin() as connection:
+        def ids(condition: str, valeurs: dict | None = None) -> list[int]:
+            return [r[0] for r in connection.execute(text(f"SELECT id FROM scorebatiments WHERE {condition}"), valeurs or {})]
+
+        def supprimer_batiments(identifiants: list[int]):
+            for ident in identifiants:
+                connection.execute(text("DELETE FROM scoreproductions WHERE batiment_id = :i"), {"i": ident})
+                connection.execute(text("DELETE FROM scorereceptions WHERE receveur_id = :i"), {"i": ident})
+                if "scoreoccupations" in tables:
+                    connection.execute(text("DELETE FROM scoreoccupations WHERE batiment_id = :i"), {"i": ident})
+                connection.execute(text("DELETE FROM scorebatiments WHERE id = :i"), {"i": ident})
+
+        # Bâtiments
+        retires = ids("type IN (" + ", ".join(f"'{t}'" for t in EQUILIBRAGE_RETIRES) + ")")
+        supprimer_batiments(retires)
+        sources = [t for t, b in cat.BATIMENTS_BASE.items() if b["categorie"] == "source"] + ["vignoble"]
+        connection.execute(text("DELETE FROM scoreproductions WHERE batiment_id IN (SELECT id FROM scorebatiments WHERE type IN ("
+                                + ", ".join(f"'{t}'" for t in sources) + "))"))
+        vignobles = ids("type = 'vignoble'")
+        renommes = 0
+        for ancien, nouveau in EQUILIBRAGE_TYPES.items():
+            renommes += connection.execute(text("UPDATE scorebatiments SET type = :n WHERE type = :a"), {"n": nouveau, "a": ancien}).rowcount
+        for ident in vignobles:  # un vignoble devient un champ de raisin
+            connection.execute(text("INSERT INTO scoreproductions (batiment_id, item, quantite, created_at, updated_at) "
+                                    "VALUES (:b, 'raisin', :q, :t, :t)"), {"b": ident, "q": cat.PLACES_PAR_SOURCE, "t": dt.datetime.now()})
+
+        # Items des productions, réceptions et cessions
+        connues = set(cat.ITEMS_BRUTS) | set(cat.ITEMS_FINIS) | set(cat.ITEMS_COMPLEXES)
+        for table in ("scoreproductions", "scorereceptions"):
+            for ancien, nouveau in EQUILIBRAGE_ITEMS.items():
+                connection.execute(text(f"UPDATE {table} SET item = :n WHERE item = :a"), {"n": nouveau, "a": ancien})
+            connection.execute(text(f"UPDATE {table} SET item = 'chevaux' WHERE item = 'montures'"))
+            connection.execute(text(f"DELETE FROM {table} WHERE item NOT IN (" + ", ".join(f"'{i}'" for i in connues) + ")"))
+        if "scorecessions" in tables:
+            connection.execute(text("DELETE FROM scorecessions WHERE item = 'chevaux'"))  # ancien item brut
+            for ancien, nouveau in {**EQUILIBRAGE_ITEMS, "montures": "chevaux", **EQUILIBRAGE_BRUTS}.items():
+                connection.execute(text("UPDATE scorecessions SET item = :n WHERE item = :a"), {"n": nouveau, "a": ancien})
+            connection.execute(text("DELETE FROM scorecessions WHERE item NOT IN (" + ", ".join(f"'{i}'" for i in connues) + ")"))
+
+        # Réglages de la page admin
+        if "scorereglages" in tables:
+            connection.execute(text("DELETE FROM scorereglages WHERE cle NOT IN (" + ", ".join(f"'{c}'" for c in cat.REGLAGES)
+                                    + ") OR cle = 'places_par_source'"))
+        if "scorecataloguebatiments" in tables:
+            connection.execute(text("DELETE FROM scorecataloguebatiments WHERE type IN ("
+                                    + ", ".join(f"'{t}'" for t in EQUILIBRAGE_ANCIENS_TYPES) + ")"))
+            for type_, definition in connection.execute(text("SELECT type, definition FROM scorecataloguebatiments")).all():
+                try:
+                    lue = json.loads(definition or "{}")
+                except ValueError:
+                    continue
+                if lue.get("categorie") != "bonus" or lue.get("recettes"):
+                    continue
+                produit = EQUILIBRAGE_ITEMS.get(lue.get("item"), lue.get("item"))
+                accepte = [EQUILIBRAGE_BRUTS.get(i, i) for i in lue.get("accepte") or [] if EQUILIBRAGE_BRUTS.get(i, i) in cat.ITEMS_BRUTS]
+                lue.pop("accepte", None)
+                lue.pop("item", None)
+                lue.pop("sources_max", None)
+                if produit and accepte:
+                    lue["recettes"] = {produit: {cat.SEPARATEUR.join(accepte): 2}}
+                connection.execute(text("UPDATE scorecataloguebatiments SET definition = :d WHERE type = :t"),
+                                   {"d": json.dumps(lue, ensure_ascii=False), "t": type_})
+        noter_migration(connection, nom)
+    if a_faire:
+        print(f"Migration terminée : {renommes} bâtiment(s) changé(s) de type, {len(retires)} supprimé(s).")
+
 # Un tetra d'avant la frappe valait un diamant ; un diamant se frappe en 8 tetras de 8 petits tetras
 PETITS_TETRAS_PAR_ANCIEN_TETRA = 8 * 8
 

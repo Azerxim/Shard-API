@@ -74,26 +74,87 @@ class BaseTest(unittest.TestCase):
         m.bat(1, "immeuble")
         r = m.calcul()
         self.assertEqual(codes(r), [])
-        self.assertEqual(r["villes"][1]["UC"], 15)
+        self.assertEqual(r["villes"][1]["UC"], 4)
+
+    def test_batiments_de_base(self):
+        m = Monde()
+        for type_ in ("caserne", "forteresse"):
+            m.bat(1, type_)
+        m.bat(1, "eglise", religion_id=3)
+        m.bat(1, "cathedrale", religion_id=3)
+        r = m.calcul()
+        self.assertEqual((r["villes"][1]["UM"], r["villes"][1]["UR"]), (4, {3: 4}))
+
+    def test_sources_et_ateliers_prennent_un_habitant(self):
+        m = Monde()
+        mine, forge = m.bat(1, "mine"), m.bat(1, "forge")
+        m.bat(1, "immeuble")
+        r = m.calcul()
+        self.assertEqual(r["batiments"][mine]["points"]["UC"], -cat.COUT_CIVIL)
+        self.assertEqual(r["batiments"][forge]["points"]["UC"], -cat.COUT_CIVIL)
+        self.assertEqual(r["villes"][1]["UC"], 3 - 2 * cat.COUT_CIVIL)
 
     def test_item_sans_source_a_deux(self):
         m = Monde()
-        bibliotheque, immeuble = m.bat(1, "bibliotheque"), m.bat(1, "immeuble")
+        m.bat(1, "bibliotheque")
+        immeuble = m.bat(1, "immeuble")
         m.recevoir(immeuble, "savoir")
         r = m.calcul()
-        self.assertEqual(r["batiments"][immeuble]["points"]["UC"], 10 + cat.POINTS_PAR_ITEM_SANS_SOURCE)
+        self.assertEqual(r["batiments"][immeuble]["points"]["UC"], 3 + cat.POINTS_PAR_ITEM_SANS_SOURCE)
         self.assertEqual(stock(r, "savoir")["pris"], 1)
 
-    def test_taux_du_plan(self):
+    def test_taux_de_l_equilibrage(self):
         self.assertEqual((cat.POINTS_PAR_ITEM, cat.POINTS_PAR_ITEM_COMPLEXE, cat.POINTS_PAR_ITEM_SANS_SOURCE), (1, 2, 2))
-        self.assertEqual((cat.EMPLACEMENTS_PAR_BATIMENT, cat.PRODUCTION_MAX), (2, 4))
+        self.assertEqual((cat.PLACES_PAR_SOURCE, cat.PRODUCTION_MAX, cat.COUT_CIVIL), (6, 4, 1))
+        self.assertEqual([cat.emplacements(t) for t in ("maison", "immeuble", "caserne", "forteresse", "eglise", "cathedrale")],
+                         [1, 2, 1, 2, 1, 2])
+
+
+class SourceTest(unittest.TestCase):
+    def test_premier_item_par_defaut(self):
+        m = Monde()
+        champ = m.bat(1, "champ")
+        self.assertEqual(m.calcul()["batiments"][champ]["production"], {"ble": cat.PLACES_PAR_SOURCE})
+
+    def test_item_choisi(self):
+        m = Monde()
+        mine = m.bat(1, "mine")
+        m.produire(mine, "charbon")
+        r = m.calcul()
+        self.assertEqual(r["batiments"][mine]["production"], {"charbon": 6})
+        self.assertEqual(stock(r, "charbon")["libre"], 6)
+
+    def test_choix_incompatible_ou_double(self):
+        m = Monde()
+        mine = m.bat(1, "mine")
+        m.produire(mine, "ble")
+        m.produire(mine, "or")
+        m.produire(mine, "fer")
+        r = m.calcul()
+        self.assertEqual(codes(r), ["source_incompatible", "source_double"])
+        self.assertEqual(r["batiments"][mine]["production"], {"or": 6})
+
+    def test_paturage_selon_ses_especes(self):
+        m = Monde()
+        vaches = m.bat(1, "paturage", animaux={"vaches": 4})
+        m.produire(vaches, "laine")
+        mixte = m.bat(1, "paturage", animaux={"vaches": 4, "moutons": 6})
+        m.produire(mixte, "laine")
+        r = m.calcul()
+        self.assertEqual(codes(r), ["source_incompatible"])
+        self.assertEqual(r["batiments"][vaches]["production"], {"lait": 6})
+        self.assertEqual(r["batiments"][mixte]["production"], {"laine": 6})
+
+    def test_paturage_sans_animaux(self):
+        m = Monde()
+        m.bat(1, "paturage", animaux={"poules": 2})
+        self.assertEqual(codes(m.calcul()), ["animaux"])
 
 
 class ProductionTest(unittest.TestCase):
-    def test_exemple_forge_deux_mines(self):
-        # SCORE_RP.md : 2 mines produisent 6 minerais ; une forge déclare 2 armes, une pour chaque caserne
+    def test_forge_pour_deux_casernes(self):
+        # Une mine produit 6 fers ; la forge en prend 2 par arme, pour 2 armes, une pour chaque caserne
         m = Monde()
-        m.bat(1, "mine")
         m.bat(1, "mine")
         forge = m.bat(1, "forge")
         caserne1, caserne2 = m.bat(1, "caserne"), m.bat(1, "caserne")
@@ -102,10 +163,10 @@ class ProductionTest(unittest.TestCase):
         m.recevoir(caserne2, "armes")
         r = m.calcul()
         self.assertEqual(codes(r), [])
-        self.assertEqual(r["batiments"][caserne1]["points"]["UM"], 6)
-        self.assertEqual(r["batiments"][caserne2]["points"]["UM"], 6)
+        self.assertEqual(r["batiments"][caserne1]["points"]["UM"], 2)
+        self.assertEqual(r["batiments"][caserne2]["points"]["UM"], 2)
         self.assertEqual(r["productions"][p]["statut"], "servie")
-        self.assertEqual(stock(r, "minerai"), {"produit": 6, "achete": 0, "pris": 2, "cede": 0, "libre": 4})
+        self.assertEqual(stock(r, "fer"), {"produit": 6, "achete": 0, "pris": 4, "cede": 0, "libre": 2})
         self.assertEqual(stock(r, "armes"), {"produit": 2, "achete": 0, "pris": 2, "cede": 0, "libre": 0})
 
     def test_production_limitee_par_l_inventaire(self):
@@ -123,15 +184,31 @@ class ProductionTest(unittest.TestCase):
         p = m.produire(forge, "armes", 1)
         self.assertEqual(m.calcul()["productions"][p]["statut"], "manque")
 
-    def test_production_max(self):
+    def test_plusieurs_recettes(self):
+        # Armes (2 fers) et armes lourdes (2 fers et 1 charbon) dans la même forge
+        m = Monde()
+        m.bat(1, "mine")
+        m.produire(m.bat(1, "mine"), "charbon")
+        forge = m.bat(1, "forge")
+        legeres = m.produire(forge, "armes", 1)
+        lourdes = m.produire(forge, "armes_lourdes", 1)
+        r = m.calcul()
+        self.assertEqual(codes(r), [])
+        self.assertEqual((r["productions"][legeres]["statut"], r["productions"][lourdes]["statut"]), ("servie", "servie"))
+        self.assertEqual((stock(r, "fer")["pris"], stock(r, "charbon")["pris"]), (4, 1))
+        self.assertEqual((r["batiments"][forge]["quantite"], r["batiments"][forge]["produits"]), (2, 2))
+
+    def test_production_max_toutes_recettes(self):
         m = Monde()
         for _ in range(2):
             m.bat(1, "mine")
         forge = m.bat(1, "forge")
-        p = m.produire(forge, "armes", 5)
+        armes = m.produire(forge, "armes", 3)
+        outils = m.produire(forge, "outils", 2)
         r = m.calcul()
         self.assertEqual(codes(r), ["production_trop"])
-        self.assertEqual(r["productions"][p]["produits"], cat.PRODUCTION_MAX)
+        self.assertEqual((r["productions"][armes]["produits"], r["productions"][outils]["produits"]), (3, 1))
+        self.assertEqual(r["batiments"][forge]["quantite"], cat.PRODUCTION_MAX)
 
     def test_production_incompatible_ou_double(self):
         m = Monde()
@@ -143,16 +220,16 @@ class ProductionTest(unittest.TestCase):
         m.produire(maison, "pain")
         self.assertEqual(codes(m.calcul()), ["production_incompatible", "production_double", "production_incompatible"])
 
-    def test_bonus_sans_production_ne_prend_rien(self):
+    def test_atelier_sans_production_ne_prend_rien(self):
         m = Monde()
         m.bat(1, "champ")
         m.bat(1, "boulangerie")
         r = m.calcul()
-        self.assertEqual(stock(r, "ble")["libre"], 3)
+        self.assertEqual(stock(r, "ble")["libre"], 6)
         self.assertNotIn("pain", r["inventaire"][0]["items"])
 
     def test_productions_servies_dans_l_ordre(self):
-        # 3 blés pour une boulangerie (2) puis une taverne (2) : la taverne, déclarée après, n'en a qu'un
+        # 6 blés pour une boulangerie (2 pains : 4 blés) puis une taverne (2 bières) : la taverne n'en fait qu'une
         m = Monde()
         m.bat(1, "champ")
         boulangerie, taverne = m.bat(1, "boulangerie"), m.bat(1, "taverne")
@@ -161,21 +238,68 @@ class ProductionTest(unittest.TestCase):
         r = m.calcul()
         self.assertEqual((r["productions"][p1]["produits"], r["productions"][p2]["produits"]), (2, 1))
 
+    def test_ingredient_au_choix(self):
+        # Habits : 2 coton ou laine ; 6 cotons et 6 laines pour 4 habits
+        m = Monde()
+        m.produire(m.bat(1, "champ"), "coton")
+        m.produire(m.bat(1, "paturage", animaux={"moutons": 4}), "laine")
+        tisserand = m.bat(1, "tisserand")
+        p = m.produire(tisserand, "habits", 4)
+        r = m.calcul()
+        self.assertEqual(r["productions"][p]["statut"], "servie")
+        self.assertEqual((stock(r, "coton")["pris"], stock(r, "laine")["pris"]), (6, 2))
+
+    def test_ingredient_fini(self):
+        # Saucisses : 2 viandes et 1 pain, que la boulangerie a fait avant
+        m = Monde()
+        m.bat(1, "champ")
+        m.bat(1, "paturage", animaux={"cochons": 4})
+        m.produire(m.bat(1, "boulangerie"), "pain", 1)
+        saucisses = m.produire(m.bat(1, "boucherie"), "saucisses", 1)
+        maison = m.bat(1, "maison")
+        m.recevoir(maison, "saucisses")
+        r = m.calcul()
+        self.assertEqual(r["productions"][saucisses]["statut"], "servie")
+        self.assertEqual(stock(r, "pain")["pris"], 1)
+        self.assertEqual(r["batiments"][maison]["points"]["UC"], 1 + cat.POINTS_PAR_ITEM_COMPLEXE)
+
+    def test_ingredient_complexe(self):
+        # Bijoux : 1 or et 1 outil précis (lui-même item complexe)
+        m = Monde()
+        m.bat(1, "mine")
+        m.produire(m.bat(1, "mine"), "charbon")
+        m.produire(m.bat(1, "mine"), "or")
+        m.produire(m.bat(1, "forge"), "outils_precis", 1)
+        bijoux = m.produire(m.bat(1, "orfevrerie"), "bijoux", 1)
+        immeuble = m.bat(1, "immeuble")
+        m.recevoir(immeuble, "bijoux")
+        r = m.calcul()
+        self.assertEqual(r["productions"][bijoux]["statut"], "servie")
+        self.assertEqual(r["batiments"][immeuble]["points"]["UC"], 3 + 2)
+
+    def test_recette_incomplete(self):
+        # Pâtisserie : 2 blés et 1 fruit ou miel ; sans fruit ni miel, rien n'est pris
+        m = Monde()
+        m.bat(1, "champ")
+        p = m.produire(m.bat(1, "boulangerie"), "patisserie", 1)
+        r = m.calcul()
+        self.assertEqual(r["productions"][p]["statut"], "manque")
+        self.assertEqual(stock(r, "ble")["libre"], 6)
+
 
 class ReceptionTest(unittest.TestCase):
-    def test_deux_emplacements(self):
+    def test_emplacements_du_batiment(self):
         m = Monde()
-        for _ in range(2):
-            m.bat(1, "mine")
-        forge, arene, caserne = m.bat(1, "forge"), m.bat(1, "arene"), m.bat(1, "caserne")
-        m.produire(forge, "armes", 2)
+        m.bat(1, "mine")
+        m.bat(1, "mine")
+        forge, caserne, forteresse = m.bat(1, "forge"), m.bat(1, "caserne"), m.bat(1, "forteresse")
+        m.produire(forge, "armes", 4)
         m.recevoir(caserne, "armes", fois=2)
-        m.recevoir(caserne, "entrainement")
+        m.recevoir(forteresse, "armes", fois=2)
         r = m.calcul()
         self.assertEqual(codes(r), ["receveur_plein"])
-        self.assertEqual(r["batiments"][caserne]["points"]["UM"], 7)
-        self.assertEqual(r["batiments"][caserne]["items_recus"], 2)
-        self.assertEqual(stock(r, "entrainement")["libre"], 1)
+        self.assertEqual((r["batiments"][caserne]["points"]["UM"], r["batiments"][caserne]["items_recus"]), (2, 1))
+        self.assertEqual((r["batiments"][forteresse]["points"]["UM"], r["batiments"][forteresse]["emplacements"]), (5, 2))
 
     def test_item_au_mauvais_type(self):
         m = Monde()
@@ -185,7 +309,7 @@ class ReceptionTest(unittest.TestCase):
         m.recevoir(maison, "armes")
         r = m.calcul()
         self.assertEqual(codes(r), ["reception_incompatible"])
-        self.assertEqual(r["batiments"][maison]["points"]["UC"], 5)
+        self.assertEqual(r["batiments"][maison]["points"]["UC"], 1)
 
     def test_reception_sans_item(self):
         m = Monde()
@@ -197,7 +321,7 @@ class ReceptionTest(unittest.TestCase):
 
     def test_receptions_servies_dans_l_ordre(self):
         m = Monde()
-        bibliotheque = m.bat(1, "bibliotheque")
+        m.bat(1, "bibliotheque")
         maison1, maison2 = m.bat(1, "maison"), m.bat(1, "maison")
         premiere = m.recevoir(maison1, "savoir")
         seconde = m.recevoir(maison2, "savoir")
@@ -206,77 +330,13 @@ class ReceptionTest(unittest.TestCase):
 
     def test_ur_a_la_religion_du_batiment(self):
         m = Monde()
-        m.bat(1, "jardin_herbes")
-        encens = m.bat(1, "atelier_encens")
-        temple = m.bat(1, "temple", religion_id=3)
-        m.bat(1, "chapelle", religion_id=4)
-        m.produire(encens, "encens")
-        m.recevoir(temple, "encens")
+        m.produire(m.bat(1, "rucher"), "cire")
+        m.produire(m.bat(1, "ciergerie"), "bougie")
+        cathedrale = m.bat(1, "cathedrale", religion_id=3)
+        m.bat(1, "eglise", religion_id=4)
+        m.recevoir(cathedrale, "bougie")
         r = m.calcul()
-        self.assertEqual(r["villes"][1]["UR"], {3: 8, 4: 2})
-
-
-class PaturageTest(unittest.TestCase):
-    def test_paturage_mixte_parts_egales(self):
-        m = Monde()
-        paturage = m.bat(1, "paturage", animaux={"vaches": 4, "moutons": 4})
-        r = m.calcul()
-        self.assertEqual(r["batiments"][paturage]["production"], {"betail": 1, "peaux": 1})  # 2 items, vaches d'abord
-
-    def test_repartition(self):
-        m = Monde()
-        paturage = m.bat(1, "paturage", animaux={"vaches": 4, "moutons": 4})
-        m.produire(paturage, "laine", 2)
-        self.assertEqual(m.calcul()["batiments"][paturage]["production"], {"laine": 2})
-
-    def test_repartition_trop_ou_incompatible(self):
-        m = Monde()
-        paturage = m.bat(1, "paturage", animaux={"vaches": 4})
-        m.produire(paturage, "laine", 1)
-        m.produire(paturage, "peaux", 4)
-        r = m.calcul()
-        self.assertEqual(codes(r), ["repartition_incompatible", "repartition_trop"])
-        self.assertEqual(r["batiments"][paturage]["production"], {"peaux": 3})
-
-
-class ComplexeTest(unittest.TestCase):
-    """Item complexe de test (la table du catalogue est vide tant que les recettes ne sont pas écrites)."""
-
-    def setUp(self):
-        self.batiments, self.complexes = cat.BATIMENTS, dict(cat.ITEMS_COMPLEXES)
-        cat.ITEMS_COMPLEXES["festin"] = {"label": "Festin", "recette": {"pain": 1, "viande": 1}, "donne_a": cat.LOGEMENTS, "unite": "UC"}
-        cat.BATIMENTS = {**cat.BATIMENTS, "cuisine": {"label": "Cuisine", "categorie": "bonus", "item": "festin"}}
-
-    def tearDown(self):
-        cat.BATIMENTS = self.batiments
-        cat.ITEMS_COMPLEXES.clear()
-        cat.ITEMS_COMPLEXES.update(self.complexes)
-
-    def test_maison_a_neuf(self):
-        m = Monde()
-        m.bat(1, "champ")
-        m.bat(1, "paturage", animaux={"cochons": 4})
-        boulangerie, boucherie, cuisine = m.bat(1, "boulangerie"), m.bat(1, "boucherie"), m.bat(1, "cuisine")
-        maison = m.bat(1, "maison")
-        m.produire(boulangerie, "pain", 2)
-        m.produire(boucherie, "viande", 2)
-        p = m.produire(cuisine, "festin", 2)
-        m.recevoir(maison, "festin", fois=2)
-        r = m.calcul()
-        self.assertEqual(codes(r), [])
-        self.assertEqual(r["productions"][p]["statut"], "servie")
-        self.assertEqual(r["batiments"][maison]["points"]["UC"], 9)
-        self.assertEqual(stock(r, "pain")["pris"], 2)
-
-    def test_recette_incomplete(self):
-        m = Monde()
-        m.bat(1, "champ")
-        boulangerie, cuisine = m.bat(1, "boulangerie"), m.bat(1, "cuisine")
-        m.produire(boulangerie, "pain", 2)
-        p = m.produire(cuisine, "festin", 1)
-        r = m.calcul()
-        self.assertEqual(r["productions"][p]["statut"], "manque")
-        self.assertEqual(stock(r, "pain")["libre"], 2)  # rien n'est pris quand la recette n'est pas complète
+        self.assertEqual(r["villes"][1]["UR"], {3: 4, 4: 1})
 
 
 class ReseauTest(unittest.TestCase):
@@ -297,7 +357,7 @@ class ReseauTest(unittest.TestCase):
     def test_villes_reliees_partagent_l_inventaire(self):
         r, caserne, recue = self.deux_villes("ouverte")
         self.assertEqual(r["receptions"][recue]["statut"], "servie")
-        self.assertEqual(r["batiments"][caserne]["points"]["UM"], 6)
+        self.assertEqual(r["batiments"][caserne]["points"]["UM"], 2)
         self.assertEqual(len(r["inventaire"]), 1)
 
     def test_villes_non_reliees(self):
@@ -308,13 +368,13 @@ class ReseauTest(unittest.TestCase):
     def test_coupee_depuis_peu_en_alerte(self):
         r, caserne, recue = self.deux_villes("coupee", depuis_jours_rp=1)
         self.assertEqual(r["receptions"][recue]["statut"], "alerte")
-        self.assertEqual(r["batiments"][caserne]["points"]["UM"], 6)
+        self.assertEqual(r["batiments"][caserne]["points"]["UM"], 2)
         self.assertEqual(len(r["groupes"]), 2)  # les points ne se partagent plus
 
     def test_coupee_depuis_longtemps_suspendue(self):
         r, caserne, recue = self.deux_villes("coupee", depuis_jours_rp=cat.ALERTE_JOURS_RP + 1)
         self.assertEqual(r["receptions"][recue]["statut"], "suspendue")
-        self.assertEqual(r["batiments"][caserne]["points"]["UM"], 5)
+        self.assertEqual(r["batiments"][caserne]["points"]["UM"], 1)
 
     def test_date_inconnue_suspendue(self):
         r, _, recue = self.deux_villes("coupee")
@@ -360,16 +420,16 @@ class OccupationTest(unittest.TestCase):
 
     def test_batiment_occupe_moitie(self):
         r, caserne, _ = self.chaine("caserne")
-        self.assertEqual(r["batiments"][caserne]["points"]["UM"], 3)
+        self.assertEqual(r["batiments"][caserne]["points"]["UM"], 1)
 
     def test_source_occupee_item_a_moitie(self):
         r, caserne, recue = self.chaine("mine")
-        self.assertEqual(r["batiments"][caserne]["points"]["UM"], 5.5)
+        self.assertEqual(r["batiments"][caserne]["points"]["UM"], 1.5)
         self.assertTrue(r["receptions"][recue]["degrade"])
 
-    def test_bonus_occupe_item_a_moitie(self):
+    def test_atelier_occupe_item_a_moitie(self):
         r, caserne, _ = self.chaine("forge")
-        self.assertEqual(r["batiments"][caserne]["points"]["UM"], 5.5)
+        self.assertEqual(r["batiments"][caserne]["points"]["UM"], 1.5)
 
     def test_items_sains_d_abord(self):
         m = Monde()
@@ -379,14 +439,14 @@ class OccupationTest(unittest.TestCase):
         m.occuper(occupee)
         m.produire(forge, "armes")
         m.recevoir(caserne, "armes")
-        self.assertEqual(m.calcul()["batiments"][caserne]["points"]["UM"], 6)
+        self.assertEqual(m.calcul()["batiments"][caserne]["points"]["UM"], 2)
 
     def test_sans_source_occupe(self):
         m = Monde()
         arene, caserne = m.bat(1, "arene"), m.bat(1, "caserne")
         m.occuper(arene)
         m.recevoir(caserne, "entrainement")
-        self.assertEqual(m.calcul()["batiments"][caserne]["points"]["UM"], 6)
+        self.assertEqual(m.calcul()["batiments"][caserne]["points"]["UM"], 2)
 
 
 class CommerceTest(unittest.TestCase):
@@ -406,28 +466,29 @@ class CommerceTest(unittest.TestCase):
         r = m.calcul()
         self.assertEqual(codes(r), [])
         self.assertEqual(r["cessions"][cession]["statut"], "servie")
-        self.assertEqual(r["batiments"][maison]["points"]["UC"], 6)
+        self.assertEqual(r["batiments"][maison]["points"]["UC"], 2)
         self.assertEqual(stock(r, "pain", reseau=1)["cede"], 1)
         self.assertEqual(stock(r, "pain", reseau=2), {"produit": 0, "achete": 1, "pris": 1, "cede": 0, "libre": 0})
 
     def test_cession_avant_les_receptions_du_cedant(self):
         m = self.monde()
-        bibliotheque, maison_cedant, maison_acheteur = m.bat(1, "bibliotheque"), m.bat(1, "maison"), m.bat(2, "maison")
+        m.bat(1, "bibliotheque")
+        maison_cedant, maison_acheteur = m.bat(1, "maison"), m.bat(2, "maison")
         propre = m.recevoir(maison_cedant, "savoir")
         m.ceder(10, 20, "savoir", 1, 2)
         m.recevoir(maison_acheteur, "savoir")
         r = m.calcul()
         self.assertEqual(r["receptions"][propre]["statut"], "manque")
-        self.assertEqual(r["batiments"][maison_acheteur]["points"]["UC"], 7)
+        self.assertEqual(r["batiments"][maison_acheteur]["points"]["UC"], 3)
 
     def test_cession_d_items_bruts(self):
         m = self.monde()
         m.bat(1, "mine")
-        forge, caserne = m.bat(2, "forge"), m.bat(2, "caserne")
-        m.ceder(10, 20, "minerai", 1, 2, nombre=2)
+        forge, forteresse = m.bat(2, "forge"), m.bat(2, "forteresse")
+        m.ceder(10, 20, "fer", 1, 2, nombre=4)
         m.produire(forge, "armes", 2)
-        m.recevoir(caserne, "armes", fois=2)
-        self.assertEqual(m.calcul()["batiments"][caserne]["points"]["UM"], 7)
+        m.recevoir(forteresse, "armes", fois=2)
+        self.assertEqual(m.calcul()["batiments"][forteresse]["points"]["UM"], 5)
 
     def test_sans_liaison_commerciale(self):
         m = self.monde(caravanier=False)
@@ -443,7 +504,7 @@ class CommerceTest(unittest.TestCase):
         maison = m.bat(2, "maison")
         m.ceder(10, 20, "savoir", 1, 2)
         m.recevoir(maison, "savoir")
-        self.assertEqual(m.calcul()["batiments"][maison]["points"]["UC"], 5 + cat.POINTS_PAR_ITEM_SANS_SOURCE * cat.PART_ITEM_OCCUPE)
+        self.assertEqual(m.calcul()["batiments"][maison]["points"]["UC"], 1 + cat.POINTS_PAR_ITEM_SANS_SOURCE * cat.PART_ITEM_OCCUPE)
 
     def test_cession_orpheline(self):
         m = self.monde()
@@ -458,8 +519,17 @@ class GroupesTest(unittest.TestCase):
         m.bat(1, "maison")
         m.bat(1, "forteresse")
         r = m.calcul()
-        self.assertEqual(r["villes"][1]["UM"], 20)
-        self.assertEqual(r["villes"][1]["UM_retenues"], 3.8)
+        self.assertEqual(r["villes"][1]["UM"], 3)
+        self.assertEqual(r["villes"][1]["UM_retenues"], 0.8)
+
+    def test_pas_de_soldats_sans_habitants(self):
+        # Une mine sans logement : -1 UC, aucun soldat retenu (jamais en dessous de zéro)
+        m = Monde()
+        m.bat(1, "mine")
+        m.bat(1, "caserne")
+        r = m.calcul()
+        self.assertEqual((r["villes"][1]["UC"], r["villes"][1]["UM_retenues"]), (-1, 0))
+        self.assertEqual(r["groupes"][0]["plafond_UM"], 0)
 
     def test_points_partages(self):
         m = Monde({1: 10, 2: 10})
@@ -467,14 +537,15 @@ class GroupesTest(unittest.TestCase):
         m.bat(2, "maison")
         m.connexion(1, 2)
         r = m.calcul()
-        self.assertEqual(r["groupes"][0]["total"]["UC"], 10)
-        self.assertEqual(r["civilisations"][10]["UC"], 10)
+        self.assertEqual(r["groupes"][0]["total"]["UC"], 2)
+        self.assertEqual(r["civilisations"][10]["UC"], 2)
 
 
 class SimulationTest(unittest.TestCase):
-    """Villes types de docs/PLAN_PRODUCTION.md (« Simulation : ordres de grandeur »)."""
+    """Villes types de docs/SCORE_RP.md (« Exemples »)."""
 
     def test_petite_ville(self):
+        # 4 maisons, un champ et une boulangerie : 3 pains pour 3 maisons
         m = Monde()
         maisons = [m.bat(1, "maison") for _ in range(4)]
         m.bat(1, "champ")
@@ -482,24 +553,27 @@ class SimulationTest(unittest.TestCase):
         m.produire(boulangerie, "pain", 3)
         for maison in maisons[:3]:
             m.recevoir(maison, "pain")
-        self.assertEqual(m.calcul()["villes"][1]["UC"], 23)
+        self.assertEqual(m.calcul()["villes"][1]["UC"], 4 + 3 - 2)
 
     def test_ville_moyenne(self):
+        # 2 immeubles et 10 maisons (14 emplacements) ; 4 sources et 4 ateliers (8 habitants) ; 3 spéciaux sans source
         m = Monde()
-        logements = [m.bat(1, "maison") for _ in range(10)] + [m.bat(1, "immeuble") for _ in range(2)]
-        for type_ in ("champ", "champ", "foret", "pecherie"):
-            m.bat(1, type_)
+        logements = [m.bat(1, "immeuble") for _ in range(2)] + [m.bat(1, "maison") for _ in range(10)]
+        m.bat(1, "champ")
+        m.bat(1, "champ")
         m.bat(1, "paturage", animaux={"cochons": 4})
-        for type_, item in (("boulangerie", "pain"), ("taverne", "biere"), ("boucherie", "viande"), ("menuiserie", "meubles")):
-            m.produire(m.bat(1, type_), item, 3)
+        m.bat(1, "pecherie")
+        for type_, item, nombre in (("boulangerie", "pain", 4), ("taverne", "biere", 2), ("boucherie", "roti", 3),
+                                    ("poissonnerie", "soupe_poisson", 2)):
+            m.produire(m.bat(1, type_), item, nombre)
         for special in ("hotel_de_ville", "bibliotheque", "hopital"):
             m.bat(1, special)
-        demandes = ["pain"] * 3 + ["biere"] * 3 + ["viande"] * 3 + ["meubles"] * 3 + ["administration", "savoir", "soins"]
+        demandes = ["pain"] * 4 + ["biere"] * 2 + ["roti"] * 3 + ["soupe_poisson"] * 2 + ["administration", "savoir", "soins"]
         for rang, item in enumerate(demandes):
             m.recevoir(logements[rang % len(logements)], item)
         r = m.calcul()
         self.assertEqual(codes(r), [])
-        self.assertEqual(r["villes"][1]["UC"], 88)
+        self.assertEqual(r["villes"][1]["UC"], 16 + 11 + 3 * 2 - 8)
 
 
 class DeclarationTest(unittest.TestCase):
