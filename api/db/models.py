@@ -986,6 +986,7 @@ class ScoreBatiments(SQLModel, table=True):
     nom: str                                            # libre : « La forge du Val »
     lits: int | None = Field(default=None)              # plus lu : maison et immeuble sont deux types (2026-12-19)
     religion_id: int | None = Field(default=None, foreign_key="religions.id")  # bâtiment religieux seulement
+    commerce_id: int | None = Field(default=None, foreign_key="commerces.id")  # source seulement, facultatif : qui l'exploite
     animaux: str | None = Field(default=None)           # pâturage seulement, JSON : { "moutons": 6, "vaches": 4 }
     interieur_remparts: bool | None = Field(default=None)  # si la ville a des remparts : protégé de l'occupation
     # Occupation déclarée par l'attaquant d'une guerre en cours (lot 8) : 50 % des points, items à +1

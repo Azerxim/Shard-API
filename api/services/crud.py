@@ -2204,6 +2204,7 @@ def delete_commerce(db: Session, user: schemas.Users, commerceID: int):
         db.delete(db_magasin)
     crud_nettoyage.supprimer_liens_livres(db, "commerce", commerceID)
     crud_nettoyage.supprimer_historique(db, "commerce", commerceID)
+    crud_nettoyage.detacher_sources_commerce(db, commerceID)
     for db_member in get_members_of_commerce(db, commerceID):
         db.delete(db_member)
     db.delete(db_commerce)

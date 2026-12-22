@@ -808,8 +808,10 @@ ville supprimée est simplement détachée.
 | GET | `/ville/{VilleID}` | — (détails : membres et modération) | Bâtiments, score UC/UM/UR ; détails : inventaire du réseau de la ville, alertes (demandes non servies) et anomalies |
 | GET | `/civilisation/{CivilisationID}` | — (détails : membres et modération) | Totaux de la civilisation et tableau par ville ; détails : inventaire de chaque réseau et alertes |
 | GET | `/armees` | — | `{ id de ville: soldats }` des villes publiques des civilisations publiques (popups de Shard-Maps) |
-| POST | `/batiments` | Dirigeants de la civilisation, modérateurs RP, admins | Déclare `{ ville_id, type, nom, lits?, religion_id?, animaux?, interieur_remparts? }` |
+| POST | `/batiments` | Dirigeants de la civilisation, modérateurs RP, admins | Déclare `{ ville_id, type, nom, religion_id?, commerce_id?, animaux?, interieur_remparts? }` ; `commerce_id` : commerce qui exploite une source (facultatif, sans effet sur le score), à choisir parmi ceux que l'on dirige (tous pour la modération et les admins) |
 | PUT / DELETE | `/batiments/{ID}` | Idem | Modifie (ni type ni ville) ou supprime |
+| GET | `/commerce/{ID}/sources` | Public (production : membres du commerce ou de la civilisation) | Sources qu'exploite un commerce : `{ peut_retirer, sources }` |
+| DELETE | `/batiments/{ID}/commerce` | Fondateur et Admins du commerce, modérateurs RP, admins | Le commerce cesse d'exploiter la source |
 | PUT | `/batiments/{ID}/production` | Idem | Atelier : `{ productions: { item: nombre } }` (une recette par item, son maximum en tout ; vide : ne produit plus) ; source : `{ item }` (le type d'item brut, parmi les siens ou ceux des espèces d'un pâturage). Refusé s'il manque des items |
 | PUT | `/batiments/{ID}/receptions` | Idem | Bâtiment civil, militaire ou religieux : `{ items: [item…] }` (ses emplacements au plus, le même peut revenir). Refusé s'il manque des items |
 | GET | `/connexions/destinations/{VilleID}` | Dirigeants, modérateurs RP | Villes que l'on peut relier (même civilisation, villes publiques des autres), avec la distance |

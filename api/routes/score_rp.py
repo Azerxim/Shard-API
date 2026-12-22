@@ -31,12 +31,14 @@ class BatimentCreate(BaseModel):
     type: str
     nom: str | None = None                  # facultatif : vide, le libellé du type
     religion_id: int | None = None          # bâtiment religieux
+    commerce_id: int | None = None          # source : commerce qui l'exploite (facultatif)
     animaux: dict[str, int] | None = None   # pâturage : { "moutons": 6 }
     interieur_remparts: bool | None = None
 
 class BatimentUpdate(BaseModel):
     nom: str | None = None
     religion_id: int | None = None
+    commerce_id: int | None = None          # source : null, plus d'exploitant
     animaux: dict[str, int] | None = None
     interieur_remparts: bool | None = None
 
@@ -202,6 +204,16 @@ def update_batiment(BatimentID: int, body: BatimentUpdate, current_user: Current
 @router.delete("/batiments/{BatimentID}")
 def delete_batiment(BatimentID: int, current_user: CurrentUser, db: Session = Depends(get_db)):
     return _json(service.supprimer_batiment(db, current_user, BatimentID))
+
+@router.get("/commerce/{CommerceID}/sources")
+def read_sources_commerce(CommerceID: int, viewer: Viewer, db: Session = Depends(get_db)):
+    # { peut_retirer, sources: [{ id, nom, type, label, occupe, ville, civilisation, production? (membres) }] }
+    return _json(service.sources_commerce(db, viewer, CommerceID))
+
+@router.delete("/batiments/{BatimentID}/commerce")
+def delete_commerce_exploitant(BatimentID: int, current_user: CurrentUser, db: Session = Depends(get_db)):
+    # Dirigeants du commerce : cesser d'exploiter une source ; renvoie les sources du commerce
+    return _json(service.retirer_commerce(db, current_user, BatimentID))
 
 @router.put("/batiments/{BatimentID}/production")
 def update_production(BatimentID: int, body: ProductionUpdate, current_user: CurrentUser, db: Session = Depends(get_db)):

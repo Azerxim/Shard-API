@@ -17,6 +17,10 @@ de production (docs/PLAN_PRODUCTION.md, lot 4).
   ville (action « batiments »). Une modification qui prive d'autres demandes d'items (forge qui produit moins, source
   supprimée) les fait passer en manque, signalé sur le site, plutôt que d'être refusée.
 
+Commerce exploitant : une source peut être confiée à un commerce (`commerce_id`, facultatif, sans effet sur le score).
+Il faut diriger à la fois la civilisation de la source et le commerce (tout est permis aux modérateurs RP et aux
+administrateurs) ; les autres dirigeants du commerce sont prévenus et peuvent s'en retirer (`retirer_commerce`). La fiche du commerce liste ses sources (`sources_commerce`).
+
 Le type d'un bâtiment ne change pas (le supprimer et en déclarer un autre), ni sa ville.
 
 Connexions (lot 6) : route ou liaison maritime entre deux villes, déclarée par les dirigeants de l'une d'elles.
@@ -228,6 +232,15 @@ def _religions(db: Session, ids) -> dict:
             religions[religionID] = {"id": religion.id, "title": religion.title, "color": religion.color, "icon": religion.icon}
     return religions
 
+def _commerces(db: Session, user, ids) -> dict:
+    """Commerces exploitants que l'utilisateur peut voir (un commerce privé reste caché aux autres)."""
+    commerces = {}
+    for commerceID in {i for i in ids if i}:
+        commerce = crud.get_commerce_by_id(db, commerceID)
+        if commerce and crud_historique.peut_voir(db, user, "commerce", commerce):
+            commerces[commerceID] = {"id": commerce.id, "title": commerce.title}
+    return commerces
+
 def _anomalies_par_batiment(resultat: dict, etat: Etat) -> dict:
     # Une anomalie de production est rattachée à son bâtiment, celle d'une réception au bâtiment qui reçoit
     productions = {p.id: p.batiment_id for p in etat.productions}
@@ -239,7 +252,7 @@ def _anomalies_par_batiment(resultat: dict, etat: Etat) -> dict:
             par_batiment.setdefault(batimentID, []).append(anomalie["message"])
     return par_batiment
 
-def _batiment_infos(b: models.ScoreBatiments, resultat: dict, etat: Etat, religions: dict, villes: dict, details: bool, anomalies: dict, db: Session | None = None) -> dict:
+def _batiment_infos(b: models.ScoreBatiments, resultat: dict, etat: Etat, religions: dict, villes: dict, details: bool, anomalies: dict, db: Session | None = None, commerces: dict | None = None) -> dict:
     info = cat.batiment(b.type) or {}
     calcul = resultat["batiments"].get(b.id, {})
     infos = {
@@ -251,6 +264,7 @@ def _batiment_infos(b: models.ScoreBatiments, resultat: dict, etat: Etat, religi
         "ville_id": b.ville_id,
         "ville": villes[b.ville_id].title if b.ville_id in villes else None,
         "religion": religions.get(b.religion_id),
+        "commerce": (commerces or {}).get(b.commerce_id),
         "animaux": lire_animaux(b.animaux) or None,
         "interieur_remparts": b.interieur_remparts,
         "occupe": b.occupe_par is not None,
@@ -334,6 +348,7 @@ def score_ville(db: Session, user, villeID: int) -> dict:
     resultat = calculer(etat)
     details = peut_voir_details(db, user, civilisationID)
     religions = _religions(db, [b.religion_id for b in batiments.values()])
+    commerces = _commerces(db, user, [b.commerce_id for b in batiments.values() if b.ville_id == villeID])
     anomalies = _anomalies_par_batiment(resultat, etat) if details else {}
 
     groupeID = resultat["villes"][villeID]["groupe"]
@@ -353,7 +368,7 @@ def score_ville(db: Session, user, villeID: int) -> dict:
             "plafond_UM": groupe["plafond_UM"],
             "UM_retenues": groupe["UM_retenues"],
         },
-        "batiments": [_batiment_infos(b, resultat, etat, religions, villes, details, anomalies, db)
+        "batiments": [_batiment_infos(b, resultat, etat, religions, villes, details, anomalies, db, commerces)
                       for b in batiments.values() if b.ville_id == villeID],
         "connexions": connexions_ville(db, user, ville, resultat, details),
     }
@@ -442,12 +457,44 @@ def _champs(db: Session, type_: str, body: dict) -> dict:
         valeurs["animaux"] = json.dumps(propres, ensure_ascii=False)
     return valeurs
 
+def _commerce_exploitant(db: Session, user, type_: str, commerceID, actuel: int | None = None) -> int | None:
+    """Commerce choisi pour une source (aucun : None) ; ignoré pour un autre bâtiment."""
+    if not commerceID or (cat.batiment(type_) or {}).get("categorie") != "source":
+        return None
+    if commerceID != actuel:
+        if commerceID not in _commerces(db, user, [commerceID]):
+            raise HTTPException(status_code=400, detail="Le commerce choisi n'existe pas")
+        if not _gere_commerce(db, user, commerceID):
+            raise HTTPException(status_code=403, detail="Vous ne pouvez confier une source qu'à un commerce que vous dirigez")
+    return commerceID
+
+def _notifier_exploitant(db: Session, user, commerceID: int | None, titre: str, texte: str):
+    if not commerceID:
+        return
+    try:
+        crud_notifications.notifier(db, crud_notifications.gestionnaires(db, "commerce", commerceID), "commerce",
+                                    titre, texte, f"/commerce/{commerceID}#sources", sauf=user.id)
+    except Exception as e:
+        db.rollback()
+        print(f"Notification du commerce exploitant non envoyée : {e}")
+
+def _changement_exploitant(db: Session, user, batiment: models.ScoreBatiments, ville: models.Villes, avant: int | None):
+    if batiment.commerce_id == avant:
+        return
+    texte = f"« {batiment.nom} » ({label_batiment(batiment)}), à {ville.title}"
+    _notifier_exploitant(db, user, avant, "Une source n'est plus exploitée par votre commerce", texte)
+    _notifier_exploitant(db, user, batiment.commerce_id, "Une source est confiée à votre commerce", texte)
+
 def description(db: Session, b: models.ScoreBatiments) -> str:
     """Texte lisible d'un bâtiment pour l'historique : « Immeuble », « Temple (Église de l'Aube) »."""
     texte = label_batiment(b)
     if b.religion_id:
         religion = crud.get_religion_by_id(db, b.religion_id)
         texte += f" ({religion.title if religion else 'religion supprimée'})"
+    if b.commerce_id:
+        commerce = crud.get_commerce_by_id(db, b.commerce_id)
+        # L'historique d'une ville est public : un commerce privé n'y est pas nommé
+        texte += f", exploité par {commerce.title if commerce.is_public is not False else 'un commerce privé'}" if commerce else ""
     animaux = lire_animaux(b.animaux)
     if animaux:
         texte += " : " + ", ".join(f"{n} {cat.ESPECES[e]['label'].lower()}" for e, n in animaux.items() if e in cat.ESPECES)
@@ -568,6 +615,7 @@ def creer_batiment(db: Session, user, body: dict) -> dict:
     batiment = models.ScoreBatiments(
         ville_id=ville.id, type=type_, nom=_nom(body.get("nom"), type_), **_champs(db, type_, body),
         interieur_remparts=bool(body.get("interieur_remparts")) if body.get("interieur_remparts") is not None else None,
+        commerce_id=_commerce_exploitant(db, user, type_, body.get("commerce_id")),
         created_by=user.id,
     )
 
@@ -578,6 +626,7 @@ def creer_batiment(db: Session, user, body: dict) -> dict:
     _appliquer(db, ville.civilisation_id, ajouter)
     db.refresh(batiment)
     _noter(db, user, ville.id, [_champ(f"batiment-{batiment.id}", f"Bâtiment « {batiment.nom} »", None, description(db, batiment))])
+    _changement_exploitant(db, user, batiment, ville, None)
     return score_ville(db, user, ville.id)
 
 def modifier_batiment(db: Session, user, batimentID: int, body: dict) -> dict:
@@ -590,9 +639,11 @@ def modifier_batiment(db: Session, user, batimentID: int, body: dict) -> dict:
     actuels = {"religion_id": batiment.religion_id, "animaux": lire_animaux(batiment.animaux)}
     valeurs = _champs(db, batiment.type, {**actuels, **{k: v for k, v in body.items() if k in actuels}})
     nom = _nom(body["nom"], batiment.type) if "nom" in body else batiment.nom
+    avant_commerce = batiment.commerce_id
+    commerceID = _commerce_exploitant(db, user, batiment.type, body["commerce_id"], avant_commerce) if "commerce_id" in body else avant_commerce
 
     def modifier():
-        batiment.nom = nom
+        batiment.nom, batiment.commerce_id = nom, commerceID
         batiment.religion_id, batiment.animaux = valeurs["religion_id"], valeurs["animaux"]
         if "interieur_remparts" in body:
             batiment.interieur_remparts = bool(body["interieur_remparts"]) if body["interieur_remparts"] is not None else None
@@ -609,7 +660,63 @@ def modifier_batiment(db: Session, user, batimentID: int, body: dict) -> dict:
     if nom != avant_nom:
         champs.append(_champ(f"nom-{batiment.id}", f"Nom du bâtiment « {batiment.nom} »", avant_nom, nom))
     _noter(db, user, ville.id, champs)
+    _changement_exploitant(db, user, batiment, ville, avant_commerce)
     return score_ville(db, user, ville.id)
+
+def _gere_commerce(db: Session, user, commerceID: int) -> bool:
+    return bool(user and not user.is_disabled) and (
+        is_moderateur(user) or user.id in crud_notifications.gestionnaires(db, "commerce", commerceID))
+
+def sources_commerce(db: Session, user, commerceID: int) -> dict:
+    """Sources qu'exploite un commerce : celles des villes visibles, ou toutes pour les membres du commerce. Ce qu'elles
+    produisent est réservé, comme sur la fiche de la ville, à la civilisation, et aux membres du commerce."""
+    commerce = crud.get_commerce_by_id(db, commerceID)
+    if not commerce or not crud_historique.peut_voir(db, user, "commerce", commerce):
+        raise HTTPException(status_code=404, detail="Le commerce n'existe pas")
+    gere = _gere_commerce(db, user, commerceID)
+    membre = gere or bool(user and not user.is_disabled and crud.get_member_of_commerce(db, commerceID, user.id))
+    B = models.ScoreBatiments
+    calculs, sources = {}, []
+    for b in db.exec(select(B).where(B.commerce_id == commerceID).order_by(B.nom)).all():
+        ville = crud.get_ville_by_id(db, b.ville_id)
+        visible = bool(ville) and _ville_visible(db, user, ville)
+        if not ville or not (visible or membre):
+            continue
+        source = {
+            "id": b.id, "nom": b.nom, "type": b.type, "label": label_batiment(b), "categorie": "source",
+            "occupe": b.occupe_par is not None,
+            "ville": {"id": ville.id, "title": ville.title, "visible": visible},
+            "civilisation": _civilisation_courte(db, ville.civilisation_id),
+        }
+        if membre or peut_voir_details(db, user, ville.civilisation_id):
+            if ville.civilisation_id not in calculs:
+                calculs[ville.civilisation_id] = calculer(charger(db, ville.civilisation_id)[0])["batiments"]
+            production = calculs[ville.civilisation_id].get(b.id, {}).get("production") or {}
+            source["production"] = [{"item": i, "label": label_item(i), "nombre": n} for i, n in production.items() if n]
+        sources.append(source)
+    return {"peut_retirer": gere, "sources": sources}
+
+def retirer_commerce(db: Session, user, batimentID: int) -> dict:
+    """Les dirigeants du commerce cessent d'exploiter une source (sans droit sur la civilisation)."""
+    batiment = db.get(models.ScoreBatiments, batimentID)
+    commerceID = batiment.commerce_id if batiment else None
+    if not commerceID:
+        raise HTTPException(status_code=404, detail="Aucun commerce n'exploite cette source")
+    if not _gere_commerce(db, user, commerceID):
+        raise HTTPException(status_code=403, detail="Seuls les dirigeants du commerce peuvent cesser d'exploiter cette source")
+    ville = crud.get_ville_by_id(db, batiment.ville_id)
+    avant = description(db, batiment)
+    batiment.commerce_id = None
+    batiment.updated_at = dt.datetime.now()
+    db.add(batiment)
+    db.commit()
+    db.refresh(batiment)
+    _noter(db, user, batiment.ville_id, [_champ(f"batiment-{batiment.id}", f"Bâtiment « {batiment.nom} »", avant, description(db, batiment))])
+    if ville:
+        commerce = crud.get_commerce_by_id(db, commerceID)
+        _notifier_civilisation(db, user, ville.civilisation_id, f"{commerce.title} n'exploite plus une de vos sources",
+                               f"« {batiment.nom} », à {ville.title}", ville.id)
+    return sources_commerce(db, user, commerceID)
 
 def supprimer_batiment(db: Session, user, batimentID: int) -> dict:
     batiment, ville = _require_batiment(db, user, batimentID)

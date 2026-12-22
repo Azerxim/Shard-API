@@ -251,6 +251,70 @@ class ScoreRpApiTest(BaseApi):
         self.assertEqual(infos[fromagerie]["statut"], "manque")
         self.assertEqual(infos[maison]["receptions"][0]["statut"], "manque")
 
+    def test_commerce_exploitant(self):
+        with Session(self.engine) as db:
+            public, prive = models.Commerces(title="Comptoir", is_public=True), models.Commerces(title="Ombre", is_public=False)
+            db.add_all([public, prive])
+            db.commit()
+            db.add(models.CommerceMembers(user_id=self.ids["user_inconnu"], commerce_id=public.id, role="Fondateur"))
+            autre = models.Commerces(title="Étal", is_public=True)
+            db.add(autre)
+            db.add(models.CommerceMembers(user_id=self.ids["user_chef"], commerce_id=public.id, role="Admin"))
+            db.commit()
+            autreID = autre.id
+            db.add(models.CommerceMembers(user_id=self.ids["user_chef"], commerce_id=autreID, role="Membre"))
+            db.commit()
+            publicID, priveID = public.id, prive.id
+        infos = lambda r, i: next(b for b in r.json()["batiments"] if b["id"] == i)  # noqa: E731
+        # Facultatif ; sans effet sur le score ; ignoré hors des sources
+        libre, avant = self.declarer("mine", "Mine libre")
+        self.assertIsNone(next(b for b in avant["batiments"] if b["id"] == libre)["commerce"])
+        caserne, donnees = self.declarer("caserne", "Caserne", commerce_id=publicID)
+        self.assertIsNone(next(b for b in donnees["batiments"] if b["id"] == caserne)["commerce"])
+        r = self.en("chef").put(f"/api/score-rp/batiments/{libre}", json={"commerce_id": publicID})
+        self.assertEqual(r.status_code, 200, r.text)
+        self.assertEqual(infos(r, libre)["commerce"], {"id": publicID, "title": "Comptoir"})
+        self.assertEqual(r.json()["score"], donnees["score"])
+        # Un renommage le garde ; un commerce privé ou inexistant ne se choisit pas
+        self.assertEqual(infos(self.en("chef").put(f"/api/score-rp/batiments/{libre}", json={"nom": "Mine"}), libre)["commerce"]["id"], publicID)
+        for commerceID in (priveID, 9999):
+            self.assertEqual(self.en("chef").put(f"/api/score-rp/batiments/{libre}", json={"commerce_id": commerceID}).status_code, 400)
+        # Il faut diriger le commerce (un simple membre ne suffit pas) ; un modérateur choisit n'importe lequel
+        self.assertEqual(self.en("chef").put(f"/api/score-rp/batiments/{libre}", json={"commerce_id": autreID}).status_code, 403)
+        self.assertEqual(self.en("chef").post("/api/score-rp/batiments", json={"ville_id": self.ids["ville"], "type": "mine", "commerce_id": autreID}).status_code, 403)
+        r = self.en("modo").put(f"/api/score-rp/batiments/{libre}", json={"commerce_id": autreID})
+        self.assertEqual(infos(r, libre)["commerce"]["id"], autreID)
+        # Déjà choisi par un autre : l'enregistrer tel quel ne le refuse pas
+        self.assertEqual(self.en("chef").put(f"/api/score-rp/batiments/{libre}", json={"commerce_id": autreID}).status_code, 200)
+        self.assertEqual(self.en("chef").put(f"/api/score-rp/batiments/{libre}", json={"commerce_id": publicID}).status_code, 200)
+        cachee, _ = self.declarer("mine", "Mine cachée", ville=self.ids["privee"], commerce_id=publicID)
+
+        # Fiche du commerce : production aux membres, ville privée cachée aux visiteurs
+        chemin = f"/api/score-rp/commerce/{publicID}/sources"
+        visiteur = self.en(None).get(chemin).json()
+        self.assertFalse(visiteur["peut_retirer"])
+        self.assertEqual([s["nom"] for s in visiteur["sources"]], ["Mine"])
+        self.assertNotIn("production", visiteur["sources"][0])
+        patron = self.en("inconnu").get(chemin).json()
+        self.assertTrue(patron["peut_retirer"])
+        self.assertEqual([(s["nom"], s["ville"]["visible"]) for s in patron["sources"]], [("Mine", True), ("Mine cachée", False)])
+        self.assertEqual(patron["sources"][0]["production"][0]["nombre"], 6)
+        self.assertEqual(self.en(None).get(f"/api/score-rp/commerce/{priveID}/sources").status_code, 404)
+
+        # Le patron du commerce est prévenu et peut se retirer, pas un membre de la civilisation
+        with Session(self.engine) as db:
+            recues = db.exec(select(models.Notifications).where(models.Notifications.user_id == self.ids["user_inconnu"])).all()
+            self.assertEqual(len(recues), 4)  # confiée, retirée par la modération, confiée de nouveau, puis la mine cachée
+        self.assertEqual(self.en("membre").delete(f"/api/score-rp/batiments/{libre}/commerce").status_code, 403)
+        r = self.en("inconnu").delete(f"/api/score-rp/batiments/{libre}/commerce")
+        self.assertEqual([s["id"] for s in r.json()["sources"]], [cachee])
+        self.assertEqual(self.en("inconnu").delete(f"/api/score-rp/batiments/{libre}/commerce").status_code, 404)
+
+        # Commerce supprimé : la source reste, sans exploitant
+        with Session(self.engine) as db:
+            crud.delete_commerce(db, db.get(models.Users, self.ids["user_inconnu"]), publicID)
+            self.assertIsNone(db.get(models.ScoreBatiments, cachee).commerce_id)
+
     def test_type_non_modifiable(self):
         # Le type n'est pas un champ modifiable : il est ignoré
         caserne, _ = self.declarer("caserne")

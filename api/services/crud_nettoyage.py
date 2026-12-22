@@ -102,6 +102,14 @@ def supprimer_liens_livres(db: Session, entity_type: str, entity_id: int):
         for lien in _all(db, models.JournauxLiens, models.JournauxLiens.entity_type == entity_type, models.JournauxLiens.entity_id == entity_id):
             db.delete(lien)
 
+def detacher_sources_commerce(db: Session, commerceID: int):
+    """Les sources qu'un commerce supprimé exploitait restent à leur ville, sans exploitant."""
+    B = models.ScoreBatiments
+    for batiment in _all(db, B, B.commerce_id == commerceID):
+        batiment.commerce_id = None
+        db.add(batiment)
+    db.flush()
+
 def supprimer_historique(db: Session, entity_type: str, entity_id: int):
     # Historique des modifications de la fiche supprimée (crud_historique)
     for entree in _all(db, models.HistoriqueModifications, models.HistoriqueModifications.entity_type == entity_type, models.HistoriqueModifications.entity_id == entity_id):
