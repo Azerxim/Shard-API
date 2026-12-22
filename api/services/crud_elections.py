@@ -373,6 +373,8 @@ def _cloturer(db: Session, scrutin: models.Scrutins, resultat: str, elu: models.
         "sans_suffrage": "Aucun suffrage exprimé : personne n'est élu.",
     }
     _notifier(db, scrutin, destinataires, f"Résultat : {scrutin.title}", textes[resultat])
+    from . import abonnements  # import local : les abonnements importent d'autres domaines
+    abonnements.prevenir(db, [(scrutin.entity_type, scrutin.entity_id)], f"Résultat : {scrutin.title}", textes[resultat], _lien(scrutin), deja=destinataires)
 
 def _en_lice(candidat: models.ScrutinCandidats) -> bool:
     return candidat.desiste_tour is None

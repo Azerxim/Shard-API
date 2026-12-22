@@ -140,7 +140,7 @@ def _historique_monuments(db: Session):
     decisions = {"retenu": "Monument retenu", "refuse": "Monument refusé"}
     return [
         _entree("monuments", m.decided_at, m.title, m.moderator_id, db, decisions.get(m.status, m.status),
-                f"/civilisation/{m.civilisation_id}#monuments" if m.civilisation_id else None, m.motif)
+                f"/civilisation/{m.civilisation_id}" if m.civilisation_id else None, m.motif)
         for m in _monuments().decisions_moderation(db)
     ]
 

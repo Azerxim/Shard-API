@@ -11,7 +11,7 @@ Les bâtiments ne sont pas reliés entre eux : ils produisent dans l'inventaire 
 Déroulé de `calculer` :
 1. Bâtiments : type connu, champs requis, limites (1 par ville, 1 par civilisation, 1 phare par port). Un bâtiment en
    anomalie ne compte pas.
-2. Connexions : mêmes règles qu'avant (cartographe, ports, bateaux, places des ports). Réseau d'une ville : les villes
+2. Connexions : mêmes règles qu'avant (ports, bateaux, places des ports). Réseau d'une ville : les villes
    de sa civilisation reliées par des connexions ouvertes (« composante »). Une connexion coupée ou occupée depuis
    moins de ALERTE_JOURS_RP relie encore, en alerte ; depuis moins de ALERTE_ENTREPOT_JOURS_RP aussi, si la ville qui
    reçoit a un entrepôt non occupé. Au-delà, ce qui passait par elle est suspendu. Les composantes reliées par une
@@ -226,18 +226,7 @@ def _connexions_valides(etat: Etat, actifs: dict, anomalie) -> set[int]:
         if paire in paires:
             anomalie("connexion_double", f"{nom} : ces deux villes sont déjà reliées ainsi.", connexion_id=c.id)
             continue
-        if c.type == "route" and len(connues) == 2 and (c.longueur or 0) / ((c.relais or 0) + 1) > cat.DISTANCE_SANS_CARTOGRAPHE \
-                and not any(a_un(v, "cartographe") for v in connues):
-            anomalie("connexion_cartographe",
-                     f"Route de plus de {cat.DISTANCE_SANS_CARTOGRAPHE} blocs entre deux relais : il faut un cartographe dans l'une des deux villes.",
-                     connexion_id=c.id)
-            continue
         if c.type == "maritime":
-            if len(connues) == 2 and (c.longueur or 0) > cat.DISTANCE_SANS_CARTOGRAPHE and not any(a_un(v, "cartographe") for v in connues):
-                anomalie("connexion_cartographe",
-                         f"Liaison maritime de plus de {cat.DISTANCE_SANS_CARTOGRAPHE} blocs : il faut un cartographe dans l'une des deux villes.",
-                         connexion_id=c.id)
-                continue
             if any(not a_un(v, "port") for v in connues):
                 anomalie("connexion_port", "Liaison maritime : il faut un port dans les deux villes.", connexion_id=c.id)
                 continue

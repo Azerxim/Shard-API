@@ -1,3 +1,4 @@
+import asyncio
 import os
 from fastapi import FastAPI, Request
 from fastapi.responses import JSONResponse, HTMLResponse
@@ -11,7 +12,7 @@ from .db.database import get_db, create_db_and_tables, check_database_tables, mi
 from .core import utils
 from .core.compression import CompressionMiddleware
 from topazdevsdk import colors
-from .services import crud, crud_nettoyage, crud_personnages
+from .services import crud, crud_nettoyage, crud_personnages, releves
 from .services.score_rp import service as score_rp_service
 from .routes.pages import router as pages_router, templates, page_context
 from .routes.users import router as users_router
@@ -38,6 +39,10 @@ from .routes.descriptions import router as descriptions_router
 from .routes.elections import router as elections_router
 from .routes.historique import router as historique_router
 from .routes.score_rp import router as score_rp_router
+from .routes.abonnements import router as abonnements_router
+from .routes.annonces import router as annonces_router
+from .routes.contrats import router as contrats_router
+from .routes.ventes import router as ventes_router
 
 
 ################# App Initialization #################
@@ -94,8 +99,14 @@ async def lifespan(app_: FastAPI):
     print(f"{colors.BColors.GREEN}INFO{colors.BColors.END}:     API accessible via: {colors.BColors.LIGHTBLUE}http://{utils.API_IP}:{utils.API_PORT}{colors.BColors.END} (Press CTRL+C to quit)")
     print(f"{colors.BColors.GREEN}INFO{colors.BColors.END}:     -------------------")
 
+    # Relevé quotidien des civilisations (services/releves.py), en tâche de fond
+    db.close()
+    tache_releves = asyncio.create_task(releves.boucle())
+
     # Fonctionnement de l'application
     yield
+
+    tache_releves.cancel()
     
     # Arrêt de l'application
     print(f"{colors.BColors.GREEN}INFO{colors.BColors.END}:     -------------------")
@@ -174,6 +185,10 @@ app.include_router(descriptions_router)
 app.include_router(elections_router)
 app.include_router(historique_router)
 app.include_router(score_rp_router)
+app.include_router(abonnements_router)
+app.include_router(annonces_router)
+app.include_router(contrats_router)
+app.include_router(ventes_router)
 
 ################# 404 Handler #################
 

@@ -462,18 +462,12 @@ class ConnexionsApiTest(BaseApi):
         self.assertEqual(self.relier("privee").status_code, 400)   # déjà reliées
         self.assertEqual(self.relier("privee", qui="membre").status_code, 403)
 
-    def test_route_longue_demande_un_cartographe(self):
-        r = self.relier("privee", longueur=900)
-        self.assertEqual(r.status_code, 400)
-        self.assertIn("cartographe", r.json()["detail"])
-        self.assertEqual(self.relier("privee", longueur=900, relais=1).status_code, 200)
-
-    def test_cartographe_necessaire_ne_se_supprime_pas(self):
-        cartographe, _ = self.declarer("cartographe", "Cartes")
-        self.assertEqual(self.relier("privee", longueur=900).status_code, 200)
-        r = self.en("chef").delete(f"/api/score-rp/batiments/{cartographe}")
-        self.assertEqual(r.status_code, 400)
-        self.assertIn("cartographe", r.json()["detail"])
+    def test_connexions_sans_limite_de_distance(self):
+        self.assertEqual(self.relier("privee", longueur=20000).status_code, 200)
+        self.declarer("port", "Port")
+        self.declarer("port", "Port du secret", ville=self.ids["privee"])
+        r = self.relier("privee", type="maritime", bateau_a=True, longueur=20000)
+        self.assertEqual(r.status_code, 200, r.text)
 
     def test_liaison_maritime_et_ports(self):
         corps = {"type": "maritime", "bateau_a": True}

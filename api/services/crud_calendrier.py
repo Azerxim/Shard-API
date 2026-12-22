@@ -178,6 +178,11 @@ def _annoncer(db: Session, evenement: models.Evenements, titre: str, texte: str,
         ]
     chemin = f"/calendrier?mois={evenement.date_debut:%Y-%m}#evenement-{evenement.id}"
     annonces.annoncer("evenements", titre, texte, chemin, champs, annonces.GRIS if annule else None)
+    from . import abonnements  # import local : les abonnements importent d'autres domaines
+    I = models.EvenementInscriptions
+    inscrits = set(db.exec(select(I.user_id).where(I.evenement_id == evenement.id)).all())
+    abonnements.prevenir(db, [(evenement.organisateur_type, evenement.organisateur_id), ("guerre", evenement.guerre_id)],
+                         f"{titre.split(' ', 1)[-1]} : {evenement.title}", f"{_date_heure_texte(evenement.date_debut)}.", chemin, sauf=evenement.created_by, deja=inscrits)
 
 def _lieu_texte(db: Session, evenement: models.Evenements) -> str:
     db_ville = get_ville_by_id(db, evenement.ville_id) if evenement.ville_id else None

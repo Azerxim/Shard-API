@@ -7,7 +7,7 @@ from sqlmodel import Session
 
 from ..db import schemas
 from ..db.database import get_db
-from ..services import crud
+from ..services import crud, releves
 from ..services.score_rp import admin, catalogue, monuments, occupations, service
 
 # Score RP (SCORE_RP.md) : catalogue des règles, scores des villes et des civilisations, déclaration des bâtiments
@@ -67,6 +67,7 @@ class CessionCreate(BaseModel):
     item: str                               # item brut, fini ou complexe
     nombre: int = 1
     fin_rp: str                             # date RP de fin, « 0012-03-01 » (comprise)
+    annonce_id: int | None = None           # petite annonce que cette cession conclut
 
 class OccupationCreate(BaseModel):
     guerre_id: int
@@ -191,6 +192,11 @@ def read_score_civilisation(CivilisationID: int, viewer: Viewer, db: Session = D
     # { civilisation, peut_modifier, details, total, villes: [{ id, title, UC, UM, UM_retenues, UR_total, batiments }], groupes ;
     #   inventaire (un par réseau) et alertes (détails seulement) }
     return _json(service.score_civilisation(db, viewer, CivilisationID))
+
+@router.get("/civilisation/{CivilisationID}/evolution")
+def read_evolution(CivilisationID: int, viewer: Viewer, db: Session = Depends(get_db)):
+    # [{ jour, date_rp, date_rp_texte, habitants, soldats, batiments, villes }] : un relevé par jour réel
+    return _json(releves.evolution(db, viewer, CivilisationID))
 
 @router.post("/batiments")
 def create_batiment(body: BatimentCreate, current_user: CurrentUser, db: Session = Depends(get_db)):

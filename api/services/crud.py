@@ -1404,6 +1404,11 @@ def create_ville(db: Session, user: schemas.Users, v_ville: schemas.VilleCreate)
     db.add(db_ville)
     db.commit()
     db.refresh(db_ville)
+    if db_ville.is_public is not False:
+        from . import abonnements  # import local : les abonnements importent crud
+        abonnements.prevenir(db, [("civilisation", db_ville.civilisation_id)], f"Nouvelle ville : {db_ville.title}",
+                             None, f"/civilisation/{db_ville.civilisation_id}/ville/{db_ville.id}", sauf=user.id)
+        db.refresh(db_ville)
     return db_ville
 
 def _delete_ville_tree(db: Session, db_ville: models.Villes):
@@ -2205,6 +2210,9 @@ def delete_commerce(db: Session, user: schemas.Users, commerceID: int):
     crud_nettoyage.supprimer_liens_livres(db, "commerce", commerceID)
     crud_nettoyage.supprimer_historique(db, "commerce", commerceID)
     crud_nettoyage.detacher_sources_commerce(db, commerceID)
+    crud_nettoyage.supprimer_abonnements(db, "commerce", commerceID)
+    for vente in db.exec(select(models.CommerceVentes).where(models.CommerceVentes.commerce_id == commerceID)).all():
+        db.delete(vente)
     for db_member in get_members_of_commerce(db, commerceID):
         db.delete(db_member)
     db.delete(db_commerce)
@@ -2251,6 +2259,10 @@ def create_magasin(db: Session, user: schemas.Users, v_magasin: schemas.MagasinC
     db.commit()
     db.refresh(db_magasin)
     _keep_single_siege(db, db_magasin)
+    if db_magasin.is_public:
+        from . import abonnements  # import local : les abonnements importent crud
+        abonnements.prevenir(db, [("commerce", db_commerce.id)], f"Nouveau magasin : {db_magasin.title}", None,
+                             f"/commerce/{db_commerce.id}#magasin-{db_magasin.id}", sauf=user.id)
     return get_magasin_by_id(db, db_magasin.id)
 
 def update_magasin(db: Session, user: schemas.Users, magasinID: int, v_magasin: schemas.MagasinUpdate):

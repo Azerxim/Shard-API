@@ -148,6 +148,7 @@ La fonction `lifespan` de `api/main.py` exécute, dans l'ordre :
 4. `crud.loadsecurity()` : crée ou met à jour le compte administrateur de `security` (admin, actif, masqué).
 5. `crud_nettoyage.nettoyer_references_orphelines()` : corrige les références laissées par d'anciennes suppressions.
 6. `crud_personnages.seed_referentiels()` : ajoute les espèces et classes de personnages par défaut.
+7. `releves.boucle()` : toutes les heures, met à jour le relevé du jour de chaque civilisation (table `civilisationreleves`).
 
 #### Correction des colonnes incohérentes
 
@@ -375,13 +376,23 @@ Toutes les tables ont une clé `id` entière. Les dates de création sont rempli
 | `evenementinscriptions` | Inscription d'un joueur (`user_id`) à un événement, avec `personnage_id` facultatif |
 | `chroniquesfaits` | Fait marquant inscrit par un modérateur RP : `title`, `description`, `date_rp` (place le fait dans la frise), `date` (jour réel de l'inscription) |
 
+### Échanges, suivi et relevés
+
+| Table | Contenu |
+| --- | --- |
+| `civilisationreleves` | Relevé quotidien d'une civilisation : `jour`, `date_rp`, `habitants`, `soldats`, `batiments`, `villes` |
+| `annoncescommerce`, `annoncesreponses` | Petites annonces (`sens`, `item`, `nombre`, `status`, `expire_at`) et civilisations intéressées |
+| `commerceventes` | Vente notée par un commerce : `article`, `quantite`, `prix_petits` (total), `acheteur`, `date_rp` |
+| `contrats` | Contrat entre joueurs : `recompense_petits`, `status` (`ouvert`, `en_cours`, `a_confirmer`, `rempli`, `annule`), auteur et preneur |
+| `abonnements`, `notificationpreferences`, `pushappareils`, `pushcles` | Fiches suivies, canaux choisis, navigateurs abonnés, clés d'envoi |
+
 ### Personnages
 
 | Table | Contenu |
 | --- | --- |
 | `personnageespeces` / `personnageclasses` | Référentiels (`title`, `description`) |
 | `personnages` | `user_id`, `name` (80 car.), `status` (`vivant`, `mort`, `disparu`), `espece_id`, `classe_id`, `grade`, portrait (`image_url` ou `image_fichier`, prioritaire), skin (`skin_source` : `aucun`, `minecraft`, `lien`, `fichier` ; `skin_url`, `skin_fichier`, `minecraft_uuid`), dates de naissance et de décès, résidence (`civilisation_id`, `ville_id`, `quartier_id`), `maison_id` |
-| `maisons` | Maison noble : `title`, `devise`, `description`, blason (`couleur`, `icon`), `civilisation_id`, `chef_id` (personnage, sans clé étrangère : `personnages.maison_id` référence déjà la table), `date_fondation` (RP), `created_by` |
+| `maisons` | Maison noble : `title`, `devise`, `description` (introduction), `description_longue` (Markdown, `crud_descriptions`), blason (`couleur`, `icon`), `civilisation_id`, `chef_id` (personnage, sans clé étrangère : `personnages.maison_id` référence déjà la table), `date_fondation` (RP), `created_by` |
 | `personnageliens` | Lien de parenté : `type` (`parent` : source parent de cible ; `conjoint` ; `heritier` : cible hérite de source), `source_id`, `cible_id`, `rang` (héritier), `date_rp`, `status` (`en_attente`, `accepte`), `en_attente_de` (personnage dont le joueur doit accepter), `demande_par` |
 | `personnagemessages` | Message Discord d'un journal (`journal_id`) ou d'un salon lu par la bibliothèque (`salon` : clé, `channel_id` : salon ou fil du forum, `channel_title` : nom du fil) attribué à un personnage : `message_id`, `author_uid`, `excerpt` (280 car.), `message_timestamp` |
 
@@ -675,6 +686,36 @@ pas), et classe les articles en stock d'abord, puis du moins cher au plus cher �
 | GET | `/mine?limite=30` | U | `{ non_lues, notifications: [{ id, type, title, text, link, created_at, lue }] }`, plus récentes d'abord (200 au plus) ; purge au passage les notifications lues depuis plus de 30 jours |
 | PUT | `/lue/{NotificationID}` | Destinataire (404 sinon) | Marque une notification comme lue |
 | PUT | `/lues` | U | Marque toutes ses notifications comme lues |
+| GET | `/preferences` | U | `{ familles: [{ famille, label, aide, site, discord, telephone }], discord_lie, appareils, cle_publique }` |
+| PUT | `/preferences/{famille}` | U | Canaux d'une famille : `{ site?, discord?, telephone? }` |
+| POST / DELETE | `/appareils`, `/appareils/{ID}` | U | Abonne un navigateur (Web Push : `{ endpoint, p256dh, auth, nom? }`) ou le retire |
+| GET | `/abonnements` | U | Fiches suivies |
+| GET / PUT / DELETE | `/abonnements/{type}/{ID}` | U | Suit-on la fiche, la suivre, ne plus la suivre (civilisation, religion, commerce, alliance, maison, guerre) |
+
+### Petites annonces — `/api/annonces`
+
+| Méthode | Chemin | Droits | Description |
+| --- | --- | --- | --- |
+| GET | `/list` | — | Annonces ouvertes des civilisations publiques ; `reponses` : seulement pour les deux côtés |
+| POST | `/create` | Dirigeants de la civilisation | `{ civilisation_id, sens: cherche ou offre, item, nombre, message? }` ; ouverte 14 jours, 10 au plus par civilisation |
+| POST | `/{ID}/repondre` | Dirigeants d'une autre civilisation | `{ civilisation_id }` ; renvoie aussi `liaison` (la cession est possible) |
+| DELETE | `/{ID}/reponses/{CivilisationID}` | Dirigeants de cette civilisation | Se retirer |
+| DELETE | `/{ID}` | Dirigeants, modérateurs RP | Retire l'annonce |
+
+### Contrats — `/api/contrats`
+
+| Méthode | Chemin | Droits | Description |
+| --- | --- | --- | --- |
+| GET | `/list` | — | Contrats en vie et 50 derniers clos ; `actions` : ce que peut faire le joueur connecté |
+| POST / PUT | `/create`, `/{ID}` | U / auteur, tant qu'il est ouvert | `{ title, description, type, recompense_petits, ville_id?, fin_rp?, personnage_id? }` |
+| POST | `/{ID}/{action}` | Selon l'action | `accepter`, `terminer`, `abandonner` (preneur) ; `confirmer`, `renvoyer`, `annuler` (auteur ; `annuler` aussi pour les modérateurs RP) ; `{ motif?, personnage_id? }` |
+
+### Registre des ventes — `/api/ventes`
+
+| Méthode | Chemin | Droits | Description |
+| --- | --- | --- | --- |
+| GET | `/commerce/{ID}?an=` | F/A du commerce (ou du dirigeant), admins | Ventes et bilan par mois d'une année RP |
+| POST / DELETE | `/create`, `/{ID}` | Idem | Note ou supprime une vente ; prix total en petits tetras |
 
 ### Personnages — `/api/personnages`
 
@@ -805,9 +846,10 @@ ville supprimée est simplement détachée.
 | Méthode | Chemin | Droits | Description |
 | --- | --- | --- | --- |
 | GET | `/catalogue` | — | Règles du score (types de bâtiments, items, limites, constantes) |
-| GET | `/ville/{VilleID}` | — (détails : membres et modération) | Bâtiments, score UC/UM/UR ; détails : inventaire du réseau de la ville, alertes (demandes non servies) et anomalies |
+| GET | `/ville/{VilleID}` | — (détails : membres et modération) | Bâtiments, score UC/UM/UR ; détails : inventaire du réseau de la ville, alertes (demandes non servies), anomalies et conseils (`score_rp/conseils.py`) |
 | GET | `/civilisation/{CivilisationID}` | — (détails : membres et modération) | Totaux de la civilisation et tableau par ville ; détails : inventaire de chaque réseau et alertes |
 | GET | `/armees` | — | `{ id de ville: soldats }` des villes publiques des civilisations publiques (popups de Shard-Maps) |
+| GET | `/civilisation/{CivilisationID}/evolution` | — (civilisation privée : ses membres) | Un relevé par jour réel : habitants, soldats, bâtiments, villes |
 | POST | `/batiments` | Dirigeants de la civilisation, modérateurs RP, admins | Déclare `{ ville_id, type, nom, religion_id?, commerce_id?, animaux?, interieur_remparts? }` ; `commerce_id` : commerce qui exploite une source (facultatif, sans effet sur le score), à choisir parmi ceux que l'on dirige (tous pour la modération et les admins) |
 | PUT / DELETE | `/batiments/{ID}` | Idem | Modifie (ni type ni ville) ou supprime |
 | GET | `/commerce/{ID}/sources` | Public (production : membres du commerce ou de la civilisation) | Sources qu'exploite un commerce : `{ peut_retirer, sources }` |
@@ -860,8 +902,9 @@ champ (raisin), anciens ateliers retirés, items renommés (minerai → fer, cie
 remises au premier item, réglages et surcharges admin des anciens types supprimés.
 
 Connexions (lot 6) : entre deux villes d'une même civilisation, une connexion ouverte et valide additionne leurs
-points ; entre deux civilisations, elle sert au commerce. Règles vérifiées aux deux bouts : cartographe au-delà de 500
-blocs entre deux relais, port à chaque bout et au moins un bateau, liaisons par ville limitées à `ports + 2 × phares`.
+points ; entre deux civilisations, elle sert au commerce. Règles vérifiées aux deux bouts : port à chaque
+bout et au moins un bateau, liaisons par ville limitées à `ports + 2 × phares`. Aucune limite de distance : la longueur
+et les relais d'une route sont indicatifs.
 
 La population d'une ville est la partie entière de ses UC (`villes.population`, recopiée après chaque déclaration et
 au démarrage) ; son armée, celle de ses UM retenues ; ses religions (`villesreligions`), les parts de ses UR. Les
@@ -1006,7 +1049,16 @@ ceux d'une alliance, les gestionnaires de sa civilisation chef de file ; ceux d'
 | `decision` | Déclaration refusée, ferme validée ou à corriger, piège jugé | Le demandeur (ou les auteurs de l'action) |
 | `guerre` | Guerre validée, guerre terminée | Gestionnaires des belligérants engagés (et le déclarant à la validation) |
 | `evenement` | Événement du calendrier annulé | Joueurs inscrits |
+| `annonce` | Réponse à une petite annonce | Gestionnaires de la civilisation qui l'a publiée |
+| `contrat` | Contrat accepté, annoncé fait, confirmé, renvoyé, abandonné, annulé | L'autre partie |
+| `suivi` | Fait public d'une fiche suivie : ville fondée, guerre (début, faits, fin), alliance rejointe, scrutin, foire, événement, mariage, magasin | Ceux qui la suivent et peuvent la voir, sauf s'ils ont déjà reçu le fait comme dirigeants |
 | `mercenaires` | Compagnie engagée / contrat rompu | Gestionnaires de la civilisation qui loue / de l'employeur |
+
+Chaque joueur choisit ses canaux par famille de types (`envoi_notifications.py`) : le site, Discord (message privé du bot,
+compte Discord lié) et ses appareils (Web Push). Par défaut : le site, et les appareils qu'il a abonnés. Les envois se
+font en tâche de fond. Les clés VAPID sont créées au premier usage (table `pushcles`) : les perdre désabonne tous les
+appareils. Seules les adresses d'envoi des services de navigateurs connus sont acceptées. En test,
+`SHARD_FAKE_DISCORD_ANNOUNCEMENTS` reçoit ces deux canaux (`mp:<uid>`, `push:<id>`).
 
 Une notification lue est supprimée après 30 jours ; au-delà de 200 par joueur, les plus anciennes disparaissent.
 
@@ -1095,6 +1147,11 @@ Implémentée dans `services/crud_nettoyage.py`, et rejouée au démarrage pour 
 | Religion | Mêmes règles pour les guerres de religion |
 | Utilisateur | Refusée tant qu'il est Fondateur ; sinon personnages, adhésions, sessions et comptes liés supprimés, écrits conservés sans auteur |
 | Journal | Attributions des messages supprimées |
+| Fiche suivie | Abonnements supprimés |
+| Civilisation (échanges) | Relevés, petites annonces et réponses supprimés |
+| Commerce (en plus) | Registre des ventes supprimé |
+| Ville, personnage (contrats) | Le contrat reste, sans eux |
+| Utilisateur (échanges) | Abonnements, préférences et appareils supprimés ; ses contrats ouverts ou en cours annulés, ceux qu'il avait acceptés rouverts |
 
 ## Intégrations externes
 

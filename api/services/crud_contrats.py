@@ -1,0 +1,171 @@
+"""
+Quêtes et contrats entre joueurs : escorte, construction, livraison… contre des tetras.
+
+ouvert -> en_cours (un joueur l'accepte) -> a_confirmer (il l'annonce fait) -> rempli (l'auteur confirme).
+- L'auteur modifie un contrat tant qu'il est ouvert, et l'annule tant qu'il n'est pas rempli (motif obligatoire une fois
+  accepté). Il renvoie au travail un contrat annoncé fait, avec un motif.
+- Le preneur peut abandonner : le contrat redevient ouvert.
+- Le paiement se fait en jeu : le site ne tient aucun compte, il garde la trace de l'accord. Un modérateur RP peut
+  annuler un contrat.
+- Une date limite RP passée empêche d'accepter le contrat, pas de le finir.
+"""
+import datetime as dt
+
+from fastapi import HTTPException
+from sqlmodel import Session, col, select
+
+from ..db import models
+from . import crud, crud_historique, crud_notifications, temporalite
+from .crud_conflits import _user_summary, is_moderateur
+
+TYPES = {"escorte": "Escorte", "construction": "Construction", "livraison": "Livraison", "recherche": "Recherche", "autre": "Autre"}
+ACTIFS = ("ouvert", "en_cours", "a_confirmer")
+OUVERTS_MAX = 10        # par auteur
+RECOMPENSE_MAX = 1_000_000
+CLOS_AFFICHES = 50
+
+
+def _personnage(db: Session, user, ID) -> int | None:
+    if not ID:
+        return None
+    personnage = db.get(models.Personnages, ID)
+    if not personnage or personnage.user_id != user.id:
+        raise HTTPException(status_code=400, detail="Choisissez l'un de vos personnages")
+    return personnage.id
+
+def _partie(db: Session, userID: int | None, personnageID: int | None) -> dict | None:
+    if not userID:
+        return None
+    personnage = db.get(models.Personnages, personnageID) if personnageID else None
+    return {"joueur": _user_summary(db, userID), "personnage": {"id": personnage.id, "name": personnage.name} if personnage else None}
+
+def _expire(contrat: models.Contrats) -> bool:
+    return bool(contrat.fin_rp and contrat.fin_rp < temporalite.date_rp_du_jour())
+
+def _infos(db: Session, user, contrat: models.Contrats) -> dict:
+    ville = db.get(models.Villes, contrat.ville_id) if contrat.ville_id else None
+    connecte = bool(user and not user.is_disabled)
+    auteur = connecte and contrat.auteur_id == user.id
+    preneur = connecte and contrat.preneur_id == user.id
+    return {
+        "id": contrat.id, "title": contrat.title, "description": contrat.description, "type": contrat.type,
+        "type_label": TYPES.get(contrat.type, contrat.type), "recompense_petits": contrat.recompense_petits,
+        "ville": {"id": ville.id, "title": ville.title} if ville and crud_historique.peut_voir(db, user, "ville", ville) else None,
+        "fin_rp": contrat.fin_rp.isoformat() if contrat.fin_rp else None, "fin_rp_texte": temporalite.date_rp_texte(contrat.fin_rp),
+        "expire": contrat.status == "ouvert" and _expire(contrat), "status": contrat.status, "note": contrat.note,
+        "auteur": _partie(db, contrat.auteur_id, contrat.auteur_personnage_id),
+        "preneur": _partie(db, contrat.preneur_id, contrat.preneur_personnage_id),
+        "created_at": contrat.created_at, "clos_at": contrat.clos_at,
+        "est_auteur": auteur, "est_preneur": preneur,
+        "actions": [action for action, possible in {
+            "accepter": connecte and not auteur and contrat.status == "ouvert" and not _expire(contrat),
+            "terminer": preneur and contrat.status == "en_cours",
+            "abandonner": preneur and contrat.status in ("en_cours", "a_confirmer"),
+            "confirmer": auteur and contrat.status == "a_confirmer",
+            "renvoyer": auteur and contrat.status == "a_confirmer",
+            "modifier": auteur and contrat.status == "ouvert",
+            "annuler": contrat.status in ACTIFS and (auteur or is_moderateur(user)),
+        }.items() if possible],
+    }
+
+def lister(db: Session, user) -> list:
+    """Contrats en cours de vie, puis les derniers clos."""
+    C = models.Contrats
+    actifs = db.exec(select(C).where(col(C.status).in_(ACTIFS)).order_by(col(C.created_at).desc())).all()
+    clos = db.exec(select(C).where(col(C.status).not_in(ACTIFS)).order_by(col(C.clos_at).desc()).limit(CLOS_AFFICHES)).all()
+    return [_infos(db, user, c) for c in [*actifs, *clos]]
+
+def _require(db: Session, ID: int) -> models.Contrats:
+    contrat = db.get(models.Contrats, ID)
+    if not contrat:
+        raise HTTPException(status_code=404, detail="Le contrat n'existe pas")
+    return contrat
+
+def _remplir(db: Session, user, contrat: models.Contrats, body: dict):
+    title, description = (body.get("title") or "").strip(), (body.get("description") or "").strip()
+    if not title or len(title) > 120:
+        raise HTTPException(status_code=400, detail="Donnez un titre au contrat, de 120 caractères au plus")
+    if not description or len(description) > 2000:
+        raise HTTPException(status_code=400, detail="Décrivez ce qui est demandé, en 2 000 caractères au plus")
+    if body.get("type") not in TYPES:
+        raise HTTPException(status_code=400, detail="Choisissez le type de contrat")
+    recompense = body.get("recompense_petits")
+    if not isinstance(recompense, int) or not 1 <= recompense <= RECOMPENSE_MAX:
+        raise HTTPException(status_code=400, detail="Indiquez une récompense en tetras")
+    fin = None
+    if body.get("fin_rp"):
+        try:
+            fin = dt.date.fromisoformat(body["fin_rp"])
+        except (TypeError, ValueError):
+            raise HTTPException(status_code=400, detail="Date RP invalide")
+        if fin < temporalite.date_rp_du_jour():
+            raise HTTPException(status_code=400, detail="La date limite est déjà passée dans le RP")
+    ville = crud.get_ville_by_id(db, body["ville_id"]) if body.get("ville_id") else None
+    if body.get("ville_id") and (not ville or not crud_historique.peut_voir(db, user, "ville", ville)):
+        raise HTTPException(status_code=400, detail="La ville n'existe pas")
+    contrat.title, contrat.description, contrat.type = title, description, body["type"]
+    contrat.recompense_petits, contrat.fin_rp, contrat.ville_id = recompense, fin, ville.id if ville else None
+    contrat.auteur_personnage_id = _personnage(db, user, body.get("personnage_id"))
+
+def proposer(db: Session, user, body: dict) -> dict:
+    C = models.Contrats
+    if len(db.exec(select(C.id).where(C.auteur_id == user.id, C.status == "ouvert")).all()) >= OUVERTS_MAX:
+        raise HTTPException(status_code=400, detail=f"Vous avez déjà {OUVERTS_MAX} contrats ouverts")
+    contrat = C(title="", description="", recompense_petits=0, auteur_id=user.id)
+    _remplir(db, user, contrat, body)
+    db.add(contrat)
+    db.commit()
+    db.refresh(contrat)
+    return _infos(db, user, contrat)
+
+def modifier(db: Session, user, ID: int, body: dict) -> dict:
+    contrat = _require(db, ID)
+    if contrat.auteur_id != user.id:
+        raise HTTPException(status_code=403, detail="Seul l'auteur modifie son contrat")
+    if contrat.status != "ouvert":
+        raise HTTPException(status_code=400, detail="Un contrat accepté ne se modifie plus")
+    _remplir(db, user, contrat, body)
+    db.add(contrat)
+    db.commit()
+    return _infos(db, user, contrat)
+
+def agir(db: Session, user, ID: int, action: str, body: dict) -> dict:
+    contrat = _require(db, ID)
+    if action not in ("accepter", "terminer", "abandonner", "confirmer", "renvoyer", "annuler"):
+        raise HTTPException(status_code=404, detail="Action inconnue")
+    if action not in _infos(db, user, contrat)["actions"]:
+        raise HTTPException(status_code=400, detail="Cette action n'est pas possible sur ce contrat : il a peut-être changé entre-temps")
+    motif = (body.get("motif") or "").strip()[:300] or None
+    if not motif and (action == "renvoyer" or (action == "annuler" and contrat.status != "ouvert")):
+        raise HTTPException(status_code=400, detail="Expliquez pourquoi")
+    nom = user.full_name or user.username
+    preneurID, destinataires, titre = contrat.preneur_id, {contrat.auteur_id}, ""
+    if action == "accepter":
+        personnageID = _personnage(db, user, body.get("personnage_id"))
+        # Le premier arrivé : la condition sur l'état évite deux preneurs
+        from sqlalchemy import update
+        pris = db.exec(update(models.Contrats).where(models.Contrats.id == ID, models.Contrats.status == "ouvert").values(
+            status="en_cours", preneur_id=user.id, preneur_personnage_id=personnageID, pris_at=dt.datetime.now(), note=None))
+        db.commit()
+        if not pris.rowcount:
+            raise HTTPException(status_code=400, detail="Un autre joueur vient d'accepter ce contrat")
+        db.refresh(contrat)
+        titre = f"{nom} accepte votre contrat"
+    elif action == "terminer":
+        contrat.status, contrat.note, titre = "a_confirmer", None, f"{nom} annonce avoir rempli votre contrat"
+    elif action == "abandonner":
+        contrat.status, contrat.note, titre = "ouvert", motif, f"{nom} abandonne votre contrat"
+        contrat.preneur_id = contrat.preneur_personnage_id = contrat.pris_at = None
+    elif action == "confirmer":
+        contrat.status, contrat.note, contrat.clos_at = "rempli", None, dt.datetime.now()
+        titre, destinataires = "Contrat rempli : réclamez votre récompense en jeu", {preneurID}
+    elif action == "renvoyer":
+        contrat.status, contrat.note, titre, destinataires = "en_cours", motif, "Votre contrat n'est pas encore rempli", {preneurID}
+    else:
+        contrat.status, contrat.note, contrat.clos_at = "annule", motif, dt.datetime.now()
+        titre, destinataires = "Contrat annulé", {preneurID, contrat.auteur_id}
+    db.add(contrat)
+    db.commit()
+    crud_notifications.notifier(db, destinataires, "contrat", titre, f"« {contrat.title} »{f' : {motif}' if motif else ''}",
+                                f"/contrats#contrat-{contrat.id}", sauf=user.id)
+    return _infos(db, user, contrat)

@@ -30,8 +30,8 @@ Connexions (lot 6) : route ou liaison maritime entre deux villes, déclarée par
 - Coupée par l'un des deux côtés (`coupe_par`), seul ce côté la rouvre. Une connexion occupée (lot 8) ne se coupe ni ne
   se supprime. Coupée ou occupée, ce qui passait par elle reste en alerte quelques jours RP (plus avec un entrepôt),
   puis est suspendu (`fins_alerte`).
-- Les règles (cartographe, ports, phares, bateaux) sont vérifiées aux deux bouts : `_appliquer` charge aussi les
-  civilisations voisines, pour qu'un port ou un cartographe dont dépend une connexion ne puisse pas être supprimé.
+- Les règles (ports, phares, bateaux) sont vérifiées aux deux bouts : `_appliquer` charge aussi les
+  civilisations voisines, pour qu'un port dont dépend une connexion ne puisse pas être supprimé.
 
 Commerce : une civilisation cède à une autre, reliée par une liaison commerciale (route avec caravanier, ou liaison
 maritime avec un bateau dans son port), des items de l'inventaire d'un de ses réseaux, jusqu'à une date RP qu'elle fixe
@@ -65,7 +65,7 @@ from sqlmodel import Session, select, col
 from ...db import models
 from .. import crud, crud_historique, crud_nettoyage, crud_notifications, temporalite
 from ..crud_conflits import can_manage_entity, is_moderateur
-from . import catalogue as cat
+from . import catalogue as cat, conseils
 from .calcul import Batiment, Cession, Connexion, Etat, Production, Reception, calculer, etage, manques, nouvelles_anomalies
 
 NOM_MAX = 100
@@ -377,6 +377,7 @@ def score_ville(db: Session, user, villeID: int) -> dict:
         reseau = next(r for r in resultat["inventaire"] if villeID in r["villes"])
         donnees["inventaire"] = _inventaire_infos(reseau, villes)
         donnees["alertes"] = _alertes(resultat, etat, batiments, {b.id for b in batiments.values() if b.ville_id == villeID})
+        donnees["conseils"] = conseils.conseils(villeID, resultat, etat, batiments)
     return donnees
 
 def score_civilisation(db: Session, user, civilisationID: int) -> dict:
@@ -575,7 +576,7 @@ def _appliquer(db: Session, civilisationID: int, modification, avec=(), declaree
     return resultat
 
 def _voisines(db: Session, civilisationID: int) -> tuple:
-    """Civilisations reliées à celle-ci par une connexion : un port ou un cartographe retiré peut rendre leur connexion
+    """Civilisations reliées à celle-ci par une connexion : un port retiré peut rendre leur connexion
     invalide, il faut donc vérifier les deux bouts."""
     villes = [v.id for v in _villes(db, civilisationID)]
     if not villes:
@@ -1242,6 +1243,10 @@ def commerce_civilisation(db: Session, user, civilisationID: int) -> dict:
         "closes": [_cession_infos(db, user, c, civilisationID, resultat, villes) for c in closes],
     }
 
+def liaison_commerciale(db: Session, cedantID: int, acheteurID: int) -> bool:
+    """Le premier peut-il céder au second (liaison ouverte ou occupée) ?"""
+    return (cedantID, acheteurID) in calculer(charger(db, cedantID, (acheteurID,))[0])["commerce"]
+
 def _date_fin(valeur) -> tuple[dt.date, dt.datetime]:
     try:
         fin_rp = dt.date.fromisoformat(valeur) if isinstance(valeur, str) else None
@@ -1305,6 +1310,9 @@ def creer_cession(db: Session, user, body: dict) -> dict:
     cedant = crud.get_civilisation_by_id(db, cedantID)
     _notifier_commerce(db, user, acheteur.id, f"{cedant.title if cedant else 'Une civilisation'} vous cède {nombre} × {label_item(item)}",
                        f"{texte}. Les items arrivent dans l'inventaire de {arrivee.title} : vos bâtiments peuvent s'en servir.")
+    if body.get("annonce_id"):
+        from .. import annonces_commerce  # import local : les annonces importent ce module
+        annonces_commerce.conclure(db, body["annonce_id"], cedantID, acheteur.id, item)
     return commerce_civilisation(db, user, cedantID)
 
 def _require_cession(db: Session, cessionID: int) -> models.ScoreCessions:

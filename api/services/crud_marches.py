@@ -71,6 +71,10 @@ def _annoncer(db: Session, db_ville: models.Villes, foire: models.Foires, titre:
         ]
     chemin = f"/civilisation/{db_ville.civilisation_id}/ville/{db_ville.id}#marches"
     annonces.annoncer("marches", titre, texte, chemin, champs, annonces.GRIS if annulee else None)
+    if db_ville.is_public is not False:
+        from . import abonnements  # import local : les abonnements importent d'autres domaines
+        abonnements.prevenir(db, [("civilisation", db_ville.civilisation_id)], f"{titre.split(' ', 1)[-1]} : {foire.title}",
+                             f"À {db_ville.title}, {_periode_texte(foire)}.", chemin)
 
 def jours_infos(marche: models.MarcheJours):
     jours = sorted(int(j) for j in marche.jours.split(",") if j.strip().isdigit())

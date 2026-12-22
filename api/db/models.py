@@ -560,7 +560,10 @@ class Maisons(SQLModel, table=True):
     id: int | None = Field(default=None, primary_key=True)
     title: str
     devise: str | None = Field(default=None)
+    # Introduction de la fiche
     description: str | None = Field(default=None)
+    # Description longue (Markdown), modifiée sur la fiche (crud_descriptions)
+    description_longue: str | None = Field(default=None)
     couleur: str | None = Field(default=None)   # couleur du blason (#rrggbb)
     icon: str | None = Field(default=None)      # meuble du blason (icône FontAwesome)
     civilisation_id: int | None = Field(default=None, foreign_key="civilisations.id")
@@ -1129,3 +1132,105 @@ class ScoreOccupations(SQLModel, table=True):
 
 
 
+
+############### Évolution des civilisations ####################
+class CivilisationReleves(SQLModel, table=True):
+    # Chiffres d'une civilisation un jour donné (services/releves.py) : un relevé par jour réel, le dernier de la journée
+    id: int | None = Field(default=None, primary_key=True)
+    civilisation_id: int = Field(foreign_key="civilisations.id", index=True)
+    jour: dt.date = Field(index=True)
+    date_rp: dt.date
+    habitants: int = Field(default=0)
+    soldats: int = Field(default=0)
+    batiments: int = Field(default=0)
+    villes: int = Field(default=0)
+
+############### Petites annonces entre civilisations ####################
+class AnnoncesCommerce(SQLModel, table=True):
+    # Une civilisation cherche ou offre un item de l'inventaire (services/annonces_commerce.py)
+    id: int | None = Field(default=None, primary_key=True)
+    civilisation_id: int = Field(foreign_key="civilisations.id", index=True)
+    sens: str                                           # cherche ou offre
+    item: str                                           # clé du catalogue du score RP
+    nombre: int = Field(default=1)
+    message: str | None = Field(default=None)
+    status: str = Field(default="ouverte")              # ouverte, close (retirée) ou conclue (cession faite)
+    created_by: int | None = Field(default=None, foreign_key="users.id")
+    created_at: dt.datetime = Field(default_factory=dt.datetime.now)
+    expire_at: dt.datetime
+
+class AnnoncesReponses(SQLModel, table=True):
+    # Civilisation intéressée par une annonce
+    id: int | None = Field(default=None, primary_key=True)
+    annonce_id: int = Field(foreign_key="annoncescommerce.id", index=True)
+    civilisation_id: int = Field(foreign_key="civilisations.id", index=True)
+    created_by: int | None = Field(default=None, foreign_key="users.id")
+    created_at: dt.datetime = Field(default_factory=dt.datetime.now)
+
+############### Registre des ventes ####################
+class CommerceVentes(SQLModel, table=True):
+    # Vente notée par les dirigeants d'un commerce (services/crud_ventes.py), réservée à eux
+    id: int | None = Field(default=None, primary_key=True)
+    commerce_id: int = Field(foreign_key="commerces.id", index=True)
+    article: str
+    quantite: int = Field(default=1)
+    prix_petits: int                                    # prix total en petits tetras
+    acheteur: str | None = Field(default=None)
+    note: str | None = Field(default=None)
+    date_rp: dt.date = Field(index=True)
+    created_by: int | None = Field(default=None, foreign_key="users.id")
+    created_at: dt.datetime = Field(default_factory=dt.datetime.now)
+
+############### Quêtes et contrats ####################
+class Contrats(SQLModel, table=True):
+    # Contrat proposé par un joueur, accepté par un autre et payé en jeu (services/crud_contrats.py)
+    id: int | None = Field(default=None, primary_key=True)
+    title: str
+    description: str
+    type: str = Field(default="autre")                  # clé de crud_contrats.TYPES
+    recompense_petits: int                              # en petits tetras
+    ville_id: int | None = Field(default=None, foreign_key="villes.id")
+    fin_rp: dt.date | None = Field(default=None)        # date RP limite, facultative
+    status: str = Field(default="ouvert", index=True)   # ouvert, en_cours, a_confirmer, rempli ou annule
+    note: str | None = Field(default=None)              # dernier motif : renvoi, abandon ou annulation
+    auteur_id: int | None = Field(default=None, foreign_key="users.id", index=True)
+    auteur_personnage_id: int | None = Field(default=None, foreign_key="personnages.id")
+    preneur_id: int | None = Field(default=None, foreign_key="users.id", index=True)
+    preneur_personnage_id: int | None = Field(default=None, foreign_key="personnages.id")
+    created_at: dt.datetime = Field(default_factory=dt.datetime.now)
+    pris_at: dt.datetime | None = Field(default=None)
+    clos_at: dt.datetime | None = Field(default=None)
+
+############### Abonnements et canaux des notifications ####################
+class Abonnements(SQLModel, table=True):
+    # Fiche suivie par un joueur sans en être membre (services/abonnements.py)
+    id: int | None = Field(default=None, primary_key=True)
+    user_id: int = Field(foreign_key="users.id", index=True)
+    entity_type: str                                    # clé de abonnements.TYPES
+    entity_id: int = Field(index=True)
+    created_at: dt.datetime = Field(default_factory=dt.datetime.now)
+
+class NotificationPreferences(SQLModel, table=True):
+    # Canaux choisis pour une famille de notifications ; sans ligne : envoi_notifications.DEFAUT
+    id: int | None = Field(default=None, primary_key=True)
+    user_id: int = Field(foreign_key="users.id", index=True)
+    famille: str
+    site: bool = Field(default=True)
+    discord: bool = Field(default=False)
+    telephone: bool = Field(default=True)
+
+class PushAppareils(SQLModel, table=True):
+    # Navigateur qui reçoit les notifications même site fermé (Web Push)
+    id: int | None = Field(default=None, primary_key=True)
+    user_id: int = Field(foreign_key="users.id", index=True)
+    endpoint: str = Field(index=True)
+    p256dh: str
+    auth: str
+    nom: str | None = Field(default=None)               # « Chrome sur Android »
+    created_at: dt.datetime = Field(default_factory=dt.datetime.now)
+
+class PushCles(SQLModel, table=True):
+    # Clés VAPID du site, créées au premier usage ; les changer oblige chaque appareil à se réabonner
+    id: int | None = Field(default=None, primary_key=True)
+    publique: str
+    privee: str

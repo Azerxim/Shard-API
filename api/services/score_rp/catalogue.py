@@ -43,7 +43,6 @@ COUT_CIVIL = 1                      # UC (habitants) prises à la ville par chaq
 ITEMS_PAR_PRODUCTEUR_SANS_SOURCE = 1
 ANIMAUX_MIN = 4                     # une espèce d'un pâturage compte à partir de 4 animaux
 PLAFOND_SOLDATS = 0.75              # UM au plus 75 % des UC (villes reliées additionnées)
-DISTANCE_SANS_CARTOGRAPHE = 500     # blocs ; au-delà, un cartographe dans l'une des deux villes
 LIAISONS_PAR_PHARE = 2              # liaisons maritimes en plus pour un port qui a son phare
 LONGUEUR_MAX = 100000               # blocs, garde-fou de saisie
 ALERTE_JOURS_RP = 3                 # connexion coupée ou occupée : ce qui passait par elle compte encore, en alerte
@@ -230,7 +229,7 @@ BATIMENTS = {
     "entrepot": {"label": "Entrepôt, grenier", "categorie": "special",
                  "effet": f"Connexion coupée : ce qui passait par elle reste en alerte {ALERTE_ENTREPOT_JOURS_RP} jours RP au lieu de {ALERTE_JOURS_RP}, dans la ville qui le reçoit."},
     "hotel_monnaies": {"label": "Banque, hôtel des monnaies", "categorie": "special", "effet": "Nécessaire pour frapper sa propre monnaie."},
-    "relais": {"label": "Relais, caravansérail", "categorie": "special", "effet": "La distance d'une route repart de zéro au relais."},
+    "relais": {"label": "Relais, caravansérail", "categorie": "special", "effet": "Bâtiment RP, sans effet sur le score."},
     # --- Spéciaux : administration ---
     "hotel_de_ville": {"label": "Hôtel de ville", "categorie": "special", "limite": "ville", "item": "administration",
                        "effet": "Permet de faire de la ville la capitale."},
@@ -238,8 +237,7 @@ BATIMENTS = {
                        "effet": "Permet de faire de la ville la capitale, sans point bonus. Pour remplacer une capitale perdue."},
     "tribunal": {"label": "Tribunal, prison", "categorie": "special", "limite": "ville", "effet": "Bâtiment RP, sans effet sur le score."},
     "ambassade": {"label": "Ambassade", "categorie": "special", "effet": "Bâtiment RP, sans effet sur le score."},
-    "cartographe": {"label": "Cartographe", "categorie": "special",
-                    "effet": f"Permet une connexion de plus de {DISTANCE_SANS_CARTOGRAPHE} blocs."},
+    "cartographe": {"label": "Cartographe", "categorie": "special", "effet": "Bâtiment RP, sans effet sur le score."},
     # --- Spéciaux : santé et savoir ---
     "bibliotheque": {"label": "Bibliothèque, école", "categorie": "special", "limite": "ville", "item": "savoir"},
     "hopital": {"label": "Hôpital, hospice", "categorie": "special", "limite": "ville", "item": "soins",
@@ -291,11 +289,11 @@ REGLAGES_BASE = {cle: globals()[info["constante"]] for cle, info in REGLAGES.ite
 
 # Types que le code nomme (calcul, connexions, occupations, capitale, pâturage) ou que des items renforcent :
 # modifiables, mais pas supprimables
-TYPES_REQUIS = {"paturage", "port", "phare", "entrepot", "cartographe", "relais", "remparts", "hotel_de_ville", "maison_conseil"}
+TYPES_REQUIS = {"paturage", "port", "phare", "entrepot", "remparts", "hotel_de_ville", "maison_conseil"}
 
 # Routes et liaisons maritimes (table scoreconnexions)
 CONNEXIONS = {
-    "route": {"label": "Route", "effet": f"Connecte deux villes ; {DISTANCE_SANS_CARTOGRAPHE} blocs sans cartographe."},
+    "route": {"label": "Route", "effet": "Connecte deux villes, quelle que soit la distance."},
     "maritime": {"label": "Liaison maritime", "effet": "Relie deux ports ; un bateau par sens."},
 }
 ETATS_CONNEXION = ("proposee", "ouverte", "coupee", "occupee")
@@ -575,7 +573,6 @@ def catalogue_public() -> dict:
             "alerte_entrepot_jours_rp": ALERTE_ENTREPOT_JOURS_RP,
             "animaux_min": ANIMAUX_MIN,
             "plafond_soldats": PLAFOND_SOLDATS,
-            "distance_sans_cartographe": DISTANCE_SANS_CARTOGRAPHE,
             "liaisons_par_phare": LIAISONS_PAR_PHARE,
         },
     }

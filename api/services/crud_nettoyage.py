@@ -22,6 +22,8 @@ Ce module ne dépend que des modèles (crud, crud_conflits et crud_personnages p
 - Utilisateur : adhésions, comptes liés, sessions, personnages ; refusé tant qu'il est fondateur. Ses modifications
   restent dans l'historique des fiches, sous le nom qu'il avait.
 - Civilisation, ville, quartier, religion, commerce, alliance, personnage : historique des modifications (crud_historique).
+- Abonnements : disparaissent avec la fiche suivie ou le joueur ; petites annonces et relevés avec la civilisation, ventes
+  avec le commerce. Contrats : gardés sans la ville, le personnage ou le joueur disparus.
 - Score RP : une ville emporte ses bâtiments (avec leurs alimentations, items donnés et cessions) et ses connexions ;
   une religion supprimée laisse ses bâtiments religieux sans religion (ils ne comptent plus jusqu'au choix d'une
   autre) ; une civilisation supprimée perd ses cessions et ses occupations (lot 8 : table scoreoccupations aussi).
@@ -82,6 +84,11 @@ def detacher_personnage(db: Session, personnageID: int):
     # Lignées : ses liens de parenté disparaissent ; sa maison perd son chef (un gestionnaire en désignera un autre)
     for lien in _all(db, models.PersonnageLiens, (models.PersonnageLiens.source_id == personnageID) | (models.PersonnageLiens.cible_id == personnageID)):
         db.delete(lien)
+    for contrat in _all(db, models.Contrats, (models.Contrats.auteur_personnage_id == personnageID) | (models.Contrats.preneur_personnage_id == personnageID)):
+        for cote in ("auteur_personnage_id", "preneur_personnage_id"):
+            if getattr(contrat, cote) == personnageID:
+                setattr(contrat, cote, None)
+        db.add(contrat)
     for maison in _all(db, models.Maisons, models.Maisons.chef_id == personnageID):
         maison.chef_id = None
         db.add(maison)
@@ -129,10 +136,26 @@ def supprimer_postes(db: Session, entity_type: str, entity_id: int):
             db.add(scrutin)
         db.delete(poste)
 
+def supprimer_abonnements(db: Session, entity_type: str, entity_id: int):
+    # Joueurs qui suivaient la fiche supprimée (services/abonnements.py)
+    for abonnement in _all(db, models.Abonnements, models.Abonnements.entity_type == entity_type, models.Abonnements.entity_id == entity_id):
+        db.delete(abonnement)
+
+def supprimer_annonces_civilisation(db: Session, civilisationID: int):
+    A, R = models.AnnoncesCommerce, models.AnnoncesReponses
+    for reponse in _all(db, R, R.civilisation_id == civilisationID):
+        db.delete(reponse)
+    for annonce in _all(db, A, A.civilisation_id == civilisationID):
+        for reponse in _all(db, R, R.annonce_id == annonce.id):
+            db.delete(reponse)
+        db.flush()
+        db.delete(annonce)
+
 #endregion
 #region Alliances
 
 def _dissoudre_alliance(db: Session, allianceID: int):
+    supprimer_abonnements(db, "alliance", allianceID)
     for invitation in _all(db, models.AllianceInvitations, models.AllianceInvitations.alliance_id == allianceID):
         db.delete(invitation)
     for belligerant in _all(db, models.GuerreBelligerants, models.GuerreBelligerants.alliance_id == allianceID):
@@ -355,6 +378,9 @@ def detacher_ville(db: Session, villeID: int):
         for occupation in _all(db, models.ScoreOccupations, models.ScoreOccupations.connexion_id == connexion.id):
             db.delete(occupation)
         db.delete(connexion)
+    for contrat in _all(db, models.Contrats, models.Contrats.ville_id == villeID):
+        contrat.ville_id = None
+        db.add(contrat)
     vider_residence(db, "ville", villeID)
     supprimer_postes(db, "ville", villeID)
     supprimer_historique(db, "ville", villeID)
@@ -370,6 +396,7 @@ def detacher_religion(db: Session, religionID: int, title: str | None):
         batiment.religion_id = None
         db.add(batiment)
     supprimer_historique(db, "religion", religionID)
+    supprimer_abonnements(db, "religion", religionID)
 
 def detacher_civilisation(db: Session, civilisationID: int, title: str | None):
     retirer_civilisation_des_alliances(db, civilisationID)
@@ -391,6 +418,10 @@ def detacher_civilisation(db: Session, civilisationID: int, title: str | None):
     supprimer_scrutins(db, "civilisation", civilisationID)
     supprimer_postes(db, "civilisation", civilisationID)
     supprimer_historique(db, "civilisation", civilisationID)
+    supprimer_abonnements(db, "civilisation", civilisationID)
+    supprimer_annonces_civilisation(db, civilisationID)
+    for releve in _all(db, models.CivilisationReleves, models.CivilisationReleves.civilisation_id == civilisationID):
+        db.delete(releve)
     detacher_civilisation_score(db, civilisationID)
 
 #endregion
@@ -491,6 +522,17 @@ def detacher_utilisateur(db: Session, user: models.Users):
         db.delete(inscription)
     for notification in _all(db, models.Notifications, models.Notifications.user_id == user.id):
         db.delete(notification)
+    for model in (models.Abonnements, models.NotificationPreferences, models.PushAppareils):
+        for row in _all(db, model, model.user_id == user.id):
+            db.delete(row)
+    # Contrats : ceux qu'il proposait sont annulés, ceux qu'il avait acceptés redeviennent ouverts ; les autres restent
+    C = models.Contrats
+    for contrat in _all(db, C, (C.auteur_id == user.id) | (C.preneur_id == user.id), C.status.in_(("ouvert", "en_cours", "a_confirmer"))):
+        if contrat.auteur_id == user.id:
+            contrat.status, contrat.note, contrat.clos_at = "annule", "Le compte de l'auteur a été supprimé", dt.datetime.now()
+        else:
+            contrat.status, contrat.pris_at = "ouvert", None
+        db.add(contrat)
     # Ses places de co-auteur (livres, journaux)
     for coauteur in _all(db, models.EcritsCoauteurs, models.EcritsCoauteurs.user_id == user.id):
         db.delete(coauteur)
@@ -503,7 +545,9 @@ def detacher_utilisateur(db: Session, user: models.Users):
         (models.Evenements, "created_by"), (models.ChroniquesFaits, "created_by"),
         (models.Maisons, "created_by"), (models.PersonnageLiens, "demande_par"),
         (models.Scrutins, "created_by"), (models.ScrutinCandidats, "user_id"), (models.ScrutinVotants, "user_id"),
-        (models.HistoriqueModifications, "user_id"),
+        (models.HistoriqueModifications, "user_id"), (models.AnnoncesCommerce, "created_by"),
+        (models.AnnoncesReponses, "created_by"), (models.CommerceVentes, "created_by"),
+        (models.Contrats, "auteur_id"), (models.Contrats, "preneur_id"),
     ):
         for row in _all(db, model, getattr(model, attribute) == user.id):
             setattr(row, attribute, None)

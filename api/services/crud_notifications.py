@@ -5,6 +5,8 @@ Notifications du site : la cloche de la barre de ShardUI-2.
   accepter, lectures tracées, révélations, décisions des modérateurs RP, demandes à leur soumettre, événements annulés,
   compagnies de mercenaires engagées, étapes des élections (ouverture du scrutin et du vote, second tour, résultat).
 - Jamais adressées à celui qui agit, ni à un compte désactivé.
+- Chaque joueur choisit où il reçoit chaque famille : site, Discord, téléphone (envoi_notifications.py) ; il peut suivre
+  une fiche sans en être membre (abonnements.py).
 - Le site les relève régulièrement (pas de connexion permanente). Une notification lue est gardée JOURS_LUES jours ;
   au-delà de MAX_PAR_JOUEUR, les plus anciennes disparaissent.
 """
@@ -14,6 +16,7 @@ from fastapi import HTTPException
 from sqlmodel import Session, col, delete, func, select
 
 from ..db import models, schemas
+from . import envoi_notifications
 from .crud import _commerce_gestionnaires, get_commerce_by_id, get_members_of_civilisation, get_members_of_religion
 
 JOURS_LUES = 30
@@ -54,7 +57,8 @@ def notifier(db: Session, destinataires, type_: str, title: str, text: str | Non
     if not ids:
         return
     actifs = db.exec(select(models.Users.id).where(col(models.Users.id).in_(ids), models.Users.is_disabled == False)).all()  # noqa: E712
-    for user_id in actifs:
+    # Canaux choisis par chacun : Discord et appareils sont servis ici, le site reçoit une ligne
+    for user_id in envoi_notifications.distribuer(db, actifs, type_, title, text, link):
         db.add(models.Notifications(user_id=user_id, type=type_, title=title, text=text, link=link))
     db.commit()
 

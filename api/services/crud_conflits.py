@@ -227,6 +227,7 @@ def delete_alliance(db: Session, user: schemas.Users, ID: int):
     crud_nettoyage.supprimer_liens_livres(db, "alliance", ID)
     crud_nettoyage.supprimer_scrutins(db, "alliance", ID)
     crud_nettoyage.supprimer_historique(db, "alliance", ID)
+    crud_nettoyage.supprimer_abonnements(db, "alliance", ID)
     db.delete(db_alliance)
     db.commit()
     return {"resultat": "Alliance dissoute"}
@@ -308,6 +309,12 @@ def answer_invitation(db: Session, user: schemas.Users, invitationID: int, accep
         db.add(models.AllianceMembres(alliance_id=invitation.alliance_id, civilisation_id=invitation.civilisation_id, role="Membre"))
     db.commit()
     _notifier_invitation(db, user, invitation, "accepte" if accepter else "refuse")
+    alliance = db.get(models.Alliances, invitation.alliance_id) if accepter else None
+    if alliance and alliance.is_public is not False:
+        from . import abonnements  # import local : les abonnements importent ce domaine
+        nom = _entity_summary(db, "civilisation", invitation.civilisation_id)["title"]
+        abonnements.prevenir(db, [("alliance", alliance.id), ("civilisation", invitation.civilisation_id)], f"{nom} rejoint l'alliance {alliance.title}",
+                             None, f"/alliance/{alliance.id}", sauf=user.id)
     return {"resultat": "Invitation acceptée" if accepter else "Invitation refusée"}
 
 def cancel_invitation(db: Session, user: schemas.Users, invitationID: int):
@@ -475,6 +482,12 @@ def _gestionnaires_guerre(db: Session, guerreID: int, camp: str | None = None) -
 def _annoncer(db_guerre: models.Guerres, titre: str, text: str, champs=(), couleur: int | None = None):
     # Salon Discord « guerres » (platforms.discord.channels.guerres), en embed, avec le lien de la guerre si site_url est configuré
     annonces.annoncer("guerres", titre, text, f"/guerre/{db_guerre.id}", champs, couleur)
+
+def _prevenir_abonnes(db: Session, db_guerre: models.Guerres, titre: str, texte: str | None, user, deja=()):
+    # Ceux qui suivent la guerre, ou l'un de ses belligérants engagés
+    from . import abonnements  # import local : les abonnements importent ce domaine
+    fiches = [("guerre", db_guerre.id), *((b.entity_type, b.entity_id) for b in _belligerants(db, db_guerre.id) if b.status == "engage")]
+    abonnements.prevenir(db, fiches, titre, texte, f"/guerre/{db_guerre.id}", sauf=user.id, deja=deja)
 
 def _champs_camps(db: Session, guerreID: int):
     # Un champ par camp : belligérants engagés, chef de camp en premier
@@ -645,6 +658,8 @@ def valider_guerre(db: Session, user: schemas.Users, ID: int, v_validation: sche
     ])
     crud_notifications.notifier(db, _gestionnaires_guerre(db, ID) | {db_guerre.declared_by}, "guerre", f"La guerre commence : {db_guerre.title}",
                                 f"{attaquant} contre {defenseur}, validée par la modération RP.", f"/guerre/{ID}", sauf=user.id)
+    _prevenir_abonnes(db, db_guerre, f"La guerre commence : {db_guerre.title}", f"{attaquant} contre {defenseur}.", user,
+                      deja=_gestionnaires_guerre(db, ID) | {db_guerre.declared_by})
     return guerre_infos(db, db_guerre)
 
 def refuser_guerre(db: Session, user: schemas.Users, ID: int, v_refus: schemas.GuerreRefus):
@@ -690,6 +705,7 @@ def terminer_guerre(db: Session, user: schemas.Users, ID: int, v_fin: schemas.Gu
         annonces.champ("Issue", db_guerre.issue, en_ligne=False),
     ], couleur=annonces.GRIS)
     crud_notifications.notifier(db, _gestionnaires_guerre(db, ID), "guerre", f"Fin de la guerre : {db_guerre.title}", db_guerre.issue, f"/guerre/{ID}", sauf=user.id)
+    _prevenir_abonnes(db, db_guerre, f"Fin de la guerre : {db_guerre.title}", db_guerre.issue, user, deja=_gestionnaires_guerre(db, ID))
     return guerre_infos(db, db_guerre)
 
 def annuler_declaration(db: Session, user: schemas.Users, ID: int):
@@ -704,6 +720,7 @@ def annuler_declaration(db: Session, user: schemas.Users, ID: int):
         db.delete(evenement)
     delete_cartographies_by_types(db, "guerre", ID)
     crud_nettoyage.supprimer_liens_livres(db, "guerre", ID)
+    crud_nettoyage.supprimer_abonnements(db, "guerre", ID)
     db.delete(db_guerre)
     db.commit()
     return {"resultat": "Déclaration retirée"}
@@ -848,6 +865,7 @@ def ajouter_evenement(db: Session, user: schemas.Users, ID: int, body: schemas.G
             annonces.champ("Camp", camp),
             annonces.champ("Récit", (body.description or "").strip(), en_ligne=False),
         ])
+        _prevenir_abonnes(db, db_guerre, f"{EVENEMENTS_RACONTES[kind]} : {title}", f"Guerre : {db_guerre.title}", user)
     return guerre_details(db, db_guerre)
 
 def _dater_etape(db: Session, guerreID: int, kind: str, date_rp: dt.date | None):

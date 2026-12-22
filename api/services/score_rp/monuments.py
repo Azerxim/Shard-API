@@ -181,7 +181,7 @@ def trancher(db: Session, user, monumentID: int, body: dict) -> dict:
     else:
         titre, texte = f"Monument refusé : {monument.title}", motif
     _notifier(db, user, crud_notifications.gestionnaires(db, "civilisation", monument.civilisation_id), titre,
-              f"{texte} {motif}" if decision == "retenir" and motif else texte, f"/civilisation/{monument.civilisation_id}#monuments")
+              f"{texte} {motif}" if decision == "retenir" and motif else texte, f"/civilisation/{monument.civilisation_id}")
     return monument_infos(db, user, monument)
 
 #endregion

@@ -109,6 +109,8 @@ def _annoncer_mariage(db: Session, lien: models.PersonnageLiens):
         annonces.champ(b.name, _maison_texte(db, b) or "Sans maison"),
         annonces.champ("Date RP", date_rp_texte(lien.date_rp)),
     ])
+    from . import abonnements  # import local : les abonnements importent d'autres domaines
+    abonnements.prevenir(db, [("maison", a.maison_id), ("maison", b.maison_id)], f"Mariage de {a.name} et {b.name}", None, f"/personnage/{a.id}#famille")
 
 #endregion
 #region Famille d'un personnage
@@ -202,7 +204,7 @@ def create_lien(db: Session, user: schemas.Users, body: schemas.PersonnageLienCr
     else:
         attendu = crud_personnages.get_personnage(db, lien.en_attente_de)
         crud_notifications.notifier(db, crud_notifications.gestionnaires(db, "personnage", attendu.id), "lien", f"Lien de parenté à accepter pour {attendu.name}",
-                                    _phrase_lien(source, cible, lien.type), f"/personnage/{attendu.id}", sauf=user.id)
+                                    _phrase_lien(source, cible, lien.type), f"/personnage/{attendu.id}#famille", sauf=user.id)
     return lien_infos(db, lien)
 
 def _phrase_lien(source: models.Personnages, cible: models.Personnages, type_: str) -> str:
@@ -230,7 +232,7 @@ def repondre_lien(db: Session, user: schemas.Users, ID: int, accepter: bool):
     if not accepter:
         db.delete(lien)
         db.commit()
-        crud_notifications.notifier(db, {demandeur}, "lien", "Lien de parenté refusé", phrase, f"/personnage/{autre}", sauf=user.id)
+        crud_notifications.notifier(db, {demandeur}, "lien", "Lien de parenté refusé", phrase, f"/personnage/{autre}#famille", sauf=user.id)
         return None
     lien.status = "accepte"
     lien.en_attente_de = None
@@ -238,7 +240,7 @@ def repondre_lien(db: Session, user: schemas.Users, ID: int, accepter: bool):
     db.commit()
     db.refresh(lien)
     _annoncer_mariage(db, lien)
-    crud_notifications.notifier(db, {demandeur}, "lien", "Lien de parenté accepté", phrase, f"/personnage/{autre}", sauf=user.id)
+    crud_notifications.notifier(db, {demandeur}, "lien", "Lien de parenté accepté", phrase, f"/personnage/{autre}#famille", sauf=user.id)
     return lien_infos(db, lien)
 
 def delete_lien(db: Session, user: schemas.Users, ID: int):
@@ -273,7 +275,7 @@ def maison_infos(db: Session, maison: models.Maisons):
     civilisation = get_civilisation_by_id(db, maison.civilisation_id) if maison.civilisation_id else None
     chef = crud_personnages.get_personnage(db, maison.chef_id) if maison.chef_id else None
     return {
-        **maison.model_dump(),
+        **maison.model_dump(exclude={"description_longue"}),  # lue à part, avec la fiche (crud_descriptions)
         "civilisation": {"id": civilisation.id, "title": civilisation.title} if civilisation and civilisation.is_public is not False else None,
         "chef": personnage_resume(chef),
         "membres_count": len(_membres(db, maison.id)),
@@ -361,7 +363,7 @@ def create_maison(db: Session, user: schemas.Users, body: schemas.MaisonCreate):
         annonces.champ("Civilisation", civilisation.title if civilisation and civilisation.is_public is not False else None),
         annonces.champ("Fondée le", date_rp_texte(maison.date_fondation)),
         annonces.champ("Devise", f"« {maison.devise} »" if maison.devise else None, en_ligne=False),
-        annonces.champ("Histoire", getattr(maison, "description", None), en_ligne=False),
+        annonces.champ("Introduction", getattr(maison, "description", None), en_ligne=False),
     ], couleur=annonces.couleur_hex(maison.couleur))
     return maison_infos(db, maison)
 
@@ -388,6 +390,8 @@ def delete_maison(db: Session, user: schemas.Users, ID: int):
     for membre in _membres(db, maison.id):
         membre.maison_id = None
         db.add(membre)
+    from . import crud_nettoyage  # import local : évite un cycle
+    crud_nettoyage.supprimer_abonnements(db, "maison", maison.id)
     db.delete(maison)
     db.commit()
     return True
