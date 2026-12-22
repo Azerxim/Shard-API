@@ -325,6 +325,9 @@ def detacher_quartier(db: Session, quartierID: int):
 def detacher_ville(db: Session, villeID: int):
     for link in _all(db, models.VillesReligions, models.VillesReligions.ville_id == villeID):
         db.delete(link)
+    C = models.ScoreCessions  # cessions qui partaient de son réseau ou y arrivaient
+    for cession in _all(db, C, (C.cedant_ville_id == villeID) | (C.acheteur_ville_id == villeID)):
+        db.delete(cession)
     for magasin in _all(db, models.CommerceMagasins, models.CommerceMagasins.ville_id == villeID):
         magasin.ville_id = None
         db.add(magasin)
@@ -386,15 +389,12 @@ def detacher_civilisation(db: Session, civilisationID: int, title: str | None):
 #region Score RP
 
 def supprimer_batiment_score(db: Session, batimentID: int):
-    # Le bâtiment, ses places de source et items donnés ou reçus, et les cessions qui portent sur lui
-    S = models.ScoreAlimentations
-    for alimentation in _all(db, S, (S.source_id == batimentID) | (S.bonus_id == batimentID)):
-        db.delete(alimentation)
-    I = models.ScoreItems
-    for item in _all(db, I, (I.producteur_id == batimentID) | (I.receveur_id == batimentID)):
-        db.delete(item)
-    for cession in _all(db, models.ScoreCessions, models.ScoreCessions.batiment_id == batimentID):
-        supprimer_cession_score(db, cession.id)
+    # Le bâtiment, ce qu'il produit et ce qu'il reçoit (les cessions portent sur des items de l'inventaire, pas sur lui)
+    P, R = models.ScoreProductions, models.ScoreReceptions
+    for ligne in _all(db, P, P.batiment_id == batimentID):
+        db.delete(ligne)
+    for ligne in _all(db, R, R.receveur_id == batimentID):
+        db.delete(ligne)
     for occupation in _all(db, models.ScoreOccupations, models.ScoreOccupations.batiment_id == batimentID):
         db.delete(occupation)
     batiment = db.get(models.ScoreBatiments, batimentID)
@@ -402,10 +402,6 @@ def supprimer_batiment_score(db: Session, batimentID: int):
         db.delete(batiment)
 
 def supprimer_cession_score(db: Session, cessionID: int):
-    # Ce que l'acheteur a branché grâce à la cession disparaît avec elle
-    for model in (models.ScoreAlimentations, models.ScoreItems):
-        for ligne in _all(db, model, model.cession_id == cessionID):
-            db.delete(ligne)
     cession = db.get(models.ScoreCessions, cessionID)
     if cession:
         db.delete(cession)
@@ -436,20 +432,21 @@ def nettoyer_score_rp(db: Session) -> int:
             supprimer_batiment_score(db, batiment.id)
             corrections += 1
     db.flush()
-    for alimentation in _all(db, models.ScoreAlimentations):
-        if not exists(models.ScoreBatiments, alimentation.source_id) or not exists(models.ScoreBatiments, alimentation.bonus_id):
-            db.delete(alimentation)
+    for production in _all(db, models.ScoreProductions):
+        if not exists(models.ScoreBatiments, production.batiment_id):
+            db.delete(production)
             corrections += 1
-    for item in _all(db, models.ScoreItems):
-        if not exists(models.ScoreBatiments, item.producteur_id) or not exists(models.ScoreBatiments, item.receveur_id):
-            db.delete(item)
+    for reception in _all(db, models.ScoreReceptions):
+        if not exists(models.ScoreBatiments, reception.receveur_id):
+            db.delete(reception)
             corrections += 1
     for connexion in _all(db, models.ScoreConnexions):
         if not exists(models.Villes, connexion.ville_a) or not exists(models.Villes, connexion.ville_b):
             db.delete(connexion)
             corrections += 1
     for cession in _all(db, models.ScoreCessions):
-        if not exists(models.ScoreBatiments, cession.batiment_id) or not exists(models.Civilisations, cession.cedant_id) or not exists(models.Civilisations, cession.acheteur_id):
+        if cession.item is None or not exists(models.Villes, cession.cedant_ville_id) or not exists(models.Villes, cession.acheteur_ville_id) \
+                or not exists(models.Civilisations, cession.cedant_id) or not exists(models.Civilisations, cession.acheteur_id):
             supprimer_cession_score(db, cession.id)
             corrections += 1
     return corrections

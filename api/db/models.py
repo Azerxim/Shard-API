@@ -1016,25 +1016,6 @@ class ScoreReceptions(SQLModel, table=True):
     item: str                                           # clé de catalogue.ITEMS_FINIS ou ITEMS_COMPLEXES
     created_at: dt.datetime = Field(default_factory=dt.datetime.now)
 
-class ScoreAlimentations(SQLModel, table=True):
-    # Ancien modèle (liaisons), remplacé par ScoreProductions ; supprimé au lot 4 du système de production
-    # Une place de source utilisée par un bâtiment à bonus, pour un item brut (pour un pâturage : l'item choisi)
-    id: int | None = Field(default=None, primary_key=True)
-    source_id: int = Field(foreign_key="scorebatiments.id", index=True)
-    bonus_id: int = Field(foreign_key="scorebatiments.id", index=True)
-    item: str                                           # clé de catalogue.ITEMS_BRUTS
-    cession_id: int | None = Field(default=None, foreign_key="scorecessions.id")  # place achetée à une autre civilisation
-    created_at: dt.datetime = Field(default_factory=dt.datetime.now)
-
-class ScoreItems(SQLModel, table=True):
-    # Ancien modèle (liaisons), remplacé par ScoreReceptions ; supprimé au lot 4 du système de production
-    # Un item fini d'un producteur (bâtiment à bonus, ou spécial sans source) donné à un bâtiment renforcé
-    id: int | None = Field(default=None, primary_key=True)
-    producteur_id: int = Field(foreign_key="scorebatiments.id", index=True)
-    receveur_id: int = Field(foreign_key="scorebatiments.id", index=True)
-    cession_id: int | None = Field(default=None, foreign_key="scorecessions.id")  # bonus acheté à une autre civilisation
-    created_at: dt.datetime = Field(default_factory=dt.datetime.now)
-
 class ScoreConnexions(SQLModel, table=True):
     # Route ou liaison maritime entre deux villes (lot 6) ; entre deux villes d'une même civilisation, leurs points
     # s'additionnent ; entre deux civilisations, elle permet le commerce
@@ -1081,6 +1062,13 @@ class ScoreCatalogueBatiments(SQLModel, table=True):
     updated_by: int | None = Field(default=None, foreign_key="users.id")
     updated_at: dt.datetime = Field(default_factory=dt.datetime.now)
 
+class ScoreCatalogueItems(SQLModel, table=True):
+    # Item complexe ajouté ou modifié par un administrateur (catalogue.ITEMS_COMPLEXES ; score_rp/admin.py)
+    item: str = Field(primary_key=True)                  # clé : « festin »
+    definition: str = Field(default="{}")                # JSON : label, recette { item fini: nombre }, donne_a, unite
+    updated_by: int | None = Field(default=None, foreign_key="users.id")
+    updated_at: dt.datetime = Field(default_factory=dt.datetime.now)
+
 class ScoreReglages(SQLModel, table=True):
     # Taux du score RP modifié par un administrateur (catalogue.REGLAGES : places d'une source, sources d'un bonus…)
     cle: str = Field(primary_key=True)
@@ -1091,15 +1079,12 @@ class ScoreReglages(SQLModel, table=True):
 class ScoreCessions(SQLModel, table=True):
     # Items de l'inventaire cédés à une civilisation reliée, pour une durée RP (système de production) : ils quittent
     # l'inventaire du réseau de la ville du cédant et entrent dans celui du réseau de la ville de l'acheteur.
-    # Ancien modèle (lot 7 du score RP, jusqu'au lot 4 du système de production) : places d'une source ou bonus
-    # inutilisés d'un bâtiment précis (batiment_id).
     id: int | None = Field(default=None, primary_key=True)
     cedant_id: int = Field(foreign_key="civilisations.id", index=True)
     acheteur_id: int = Field(foreign_key="civilisations.id", index=True)
     item: str | None = Field(default=None)              # clé d'un item brut, fini ou complexe
     cedant_ville_id: int | None = Field(default=None, foreign_key="villes.id")    # réseau d'où partent les items
     acheteur_ville_id: int | None = Field(default=None, foreign_key="villes.id")  # réseau où ils arrivent
-    batiment_id: int | None = Field(default=None, foreign_key="scorebatiments.id", index=True)  # ancien modèle
     nombre: int = Field(default=1)                      # items cédés
     fin_rp: dt.date | None = Field(default=None)        # date RP de fin, fixée par le cédant
     fin_at: dt.datetime | None = Field(default=None)    # même échéance en temps réel (services/temporalite.py)

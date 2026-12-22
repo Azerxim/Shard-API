@@ -1,37 +1,41 @@
 """
-Score RP côté base de données : lecture des scores et déclaration des bâtiments (lot 4 de PLAN_SCORE_RP.md).
+Score RP côté base de données : lecture des scores et déclaration des bâtiments (PLAN_SCORE_RP.md), avec le système
+de production (docs/PLAN_PRODUCTION.md, lot 4).
 
-- Lecture : le score d'une ville (ses bâtiments, ses chaînes, ses totaux) et celui d'une civilisation (villes et groupes
-  de villes reliées). La liste des bâtiments et les totaux suivent la visibilité de la ville ; les chaînes (sources,
-  items donnés), l'inventaire et les anomalies sont réservés aux membres de la civilisation, à ses dirigeants, aux
+- Lecture : le score d'une ville (ses bâtiments, ses totaux) et celui d'une civilisation (villes et groupes de villes
+  reliées). La liste des bâtiments et les totaux suivent la visibilité de la ville ; les productions, réceptions,
+  l'inventaire, les alertes et les anomalies sont réservés aux membres de la civilisation, à ses dirigeants, aux
   modérateurs RP et aux administrateurs.
 - Déclaration : les dirigeants de la civilisation (Fondateur, Admin), les modérateurs RP et les administrateurs
-  ajoutent, modifient et suppriment les bâtiments, choisissent les sources d'un bâtiment à bonus et répartissent les
-  items finis d'un producteur. Aucune validation : tout compte aussitôt.
+  ajoutent, modifient et suppriment les bâtiments, déclarent ce que produit un bâtiment à bonus (une quantité) ou un
+  pâturage (une répartition), et ce que reçoit un bâtiment civil, militaire ou religieux (2 items au plus). Aucune
+  validation : tout compte aussitôt. Les bâtiments ne sont pas reliés entre eux : tout passe par l'inventaire du réseau
+  de villes reliées (calcul.py).
 - Chaque modification est faite dans la session, recalculée, puis refusée si elle crée une anomalie (règle enfreinte,
-  voir calcul.nouvelles_anomalies) ; sinon validée et inscrite dans l'historique de la ville (action « batiments »).
-- Ce qu'une modification rend impossible est retiré au passage plutôt que refusé, comme le prévoit SCORE_RP.md
-  (« il peut à tout moment retirer une source ») : une source retirée ou supprimée fait perdre au bâtiment à bonus ses
-  derniers items donnés ; un pâturage qui perd des animaux perd ses dernières alimentations.
+  voir calcul.nouvelles_anomalies) ou si l'inventaire ne suffit pas (calcul.manques : une déclaration qui demande plus
+  qu'il n'y a, ou une cession en cours qui ne serait plus servie) ; sinon validée et inscrite dans l'historique de la
+  ville (action « batiments »). Une modification qui prive d'autres demandes d'items (forge qui produit moins, source
+  supprimée) les fait passer en manque, signalé sur le site, plutôt que d'être refusée.
 
 Le type d'un bâtiment ne change pas (le supprimer et en déclarer un autre), ni sa ville.
 
 Connexions (lot 6) : route ou liaison maritime entre deux villes, déclarée par les dirigeants de l'une d'elles.
-- Entre deux villes d'une même civilisation : ouverte aussitôt, elle réunit leurs points (groupes de calcul.py).
+- Entre deux villes d'une même civilisation : ouverte aussitôt, elle réunit leurs points et leur inventaire.
 - Entre deux civilisations : proposée, puis acceptée ou refusée par les dirigeants de l'autre (notification) ; elle
-  ne réunit pas de points et servira au commerce (lot 7). Un modérateur RP qui agit pour les deux côtés l'ouvre aussitôt.
+  ne réunit pas de points et sert au commerce. Un modérateur RP qui agit pour les deux côtés l'ouvre aussitôt.
 - Coupée par l'un des deux côtés (`coupe_par`), seul ce côté la rouvre. Une connexion occupée (lot 8) ne se coupe ni ne
-  se supprime.
+  se supprime. Coupée ou occupée, ce qui passait par elle reste en alerte quelques jours RP (plus avec un entrepôt),
+  puis est suspendu (`fins_alerte`).
 - Les règles (cartographe, ports, phares, bateaux) sont vérifiées aux deux bouts : `_appliquer` charge aussi les
   civilisations voisines, pour qu'un port ou un cartographe dont dépend une connexion ne puisse pas être supprimé.
 
-Commerce (lot 7) : une civilisation cède à une autre, reliée par une liaison commerciale (route avec caravanier, ou
-liaison maritime avec un bateau dans son port), des places libres de ses sources ou des bonus inutilisés de ses
-producteurs, jusqu'à une date RP qu'elle fixe (`temporalite.fin_de_jour_rp` en donne l'instant réel).
-- La cession réserve aussitôt ces places ou ces bonus chez le cédant, jusqu'à son terme ; il ne peut ni les reprendre,
-  ni supprimer le bâtiment cédé, ni lui retirer de quoi produire ce qu'il a cédé.
-- L'acheteur branche ce qu'il a reçu sur ses propres bâtiments (`utiliser_cession`) : une place de source alimente un
-  bâtiment à bonus, un bonus renforce un bâtiment du type voulu. Il peut renoncer à la cession à tout moment.
+Commerce : une civilisation cède à une autre, reliée par une liaison commerciale (route avec caravanier, ou liaison
+maritime avec un bateau dans son port), des items de l'inventaire d'un de ses réseaux, jusqu'à une date RP qu'elle fixe
+(`temporalite.fin_de_jour_rp` en donne l'instant réel).
+- Les items quittent aussitôt l'inventaire du cédant (réservés avant ses propres demandes) et entrent dans celui du
+  réseau de la ville d'arrivée de l'acheteur, qui s'en sert comme des siens.
+- L'acheteur peut renoncer à la cession à tout moment ; le cédant attend la fin qu'il a fixée, et ne peut pas supprimer
+  ce qui la fournit.
 - À son terme, la cession est close au passage suivant (`cloturer_echues`, appelée à la lecture des scores : pas de
   tâche planifiée) ; d'ici là, le calcul l'ignore déjà (`charger` ne lit que les cessions en cours). Les deux
   civilisations sont prévenues.
@@ -58,11 +62,12 @@ from ...db import models
 from .. import crud, crud_historique, crud_nettoyage, crud_notifications, temporalite
 from ..crud_conflits import can_manage_entity, is_moderateur
 from . import catalogue as cat
-from .ancien_calcul import Alimentation, Batiment, Cession, Connexion, Etat, ItemDonne, calculer, nouvelles_anomalies
+from .calcul import Batiment, Cession, Connexion, Etat, Production, Reception, calculer, etage, manques, nouvelles_anomalies
 
 NOM_MAX = 100
 ANIMAUX_MAX = 10000
 CONNEXIONS_ACTIVES = ("proposee", "ouverte", "coupee", "occupee")
+CESSION_MAX = 100                   # items d'une cession : garde-fou de saisie
 
 
 #region Chargement
@@ -86,25 +91,42 @@ def _batiments_db(db: Session, villeIDs: list[int]) -> list[models.ScoreBatiment
 def cessions_en_cours(db: Session, civilisationID: int | None = None) -> list[models.ScoreCessions]:
     """Cessions actives et pas encore échues (de la civilisation, comme cédante ou acheteuse, si elle est donnée)."""
     C = models.ScoreCessions
-    conditions = [C.status == "active", col(C.fin_at).is_(None) | (col(C.fin_at) > dt.datetime.now())]
+    conditions = [C.status == "active", col(C.item).is_not(None),
+                  col(C.fin_at).is_(None) | (col(C.fin_at) > dt.datetime.now())]
     if civilisationID:
         conditions.append((C.cedant_id == civilisationID) | (C.acheteur_id == civilisationID))
     return db.exec(select(C).where(*conditions).order_by(C.id)).all()
 
-def fin_garde(c: models.ScoreConnexions) -> dt.datetime | None:
-    """Jusqu'à quand un entrepôt garde les items d'une connexion coupée (None si elle n'est pas coupée)."""
-    if c.status != "coupee" or not c.coupe_at:
-        return None
-    return c.coupe_at + temporalite.duree_jours_rp(cat.ALERTE_ENTREPOT_JOURS_RP)
+def debut_interruption(db: Session, c: models.ScoreConnexions) -> dt.datetime | None:
+    """Depuis quand une connexion est coupée (coupe_at) ou occupée (déclaration de l'occupation active)."""
+    if c.status == "coupee":
+        return c.coupe_at
+    if c.status == "occupee":
+        O = models.ScoreOccupations
+        occupation = db.exec(select(O).where(O.connexion_id == c.id, col(O.status).in_(("active", "contestee")))
+                             .order_by(col(O.id).desc())).first()
+        return occupation.declared_at if occupation else None
+    return None
 
-def connexion_gardee(c: models.ScoreConnexions) -> bool:
-    fin = fin_garde(c)
-    return fin is not None and dt.datetime.now() < fin
+def jours_rp_depuis(instant: dt.datetime | None) -> float | None:
+    if instant is None:
+        return None
+    return (dt.datetime.now() - instant) / temporalite.duree_jours_rp(1)
+
+def fins_alerte(db: Session, c: models.ScoreConnexions) -> dict | None:
+    """Jusqu'à quand ce qui passait par une connexion coupée ou occupée reste en alerte, sans et avec entrepôt dans la
+    ville qui le reçoit (None si elle n'est pas interrompue, ou si on ne sait pas depuis quand)."""
+    debut = debut_interruption(db, c)
+    if debut is None:
+        return None
+    return {"alerte_jusqu_a": debut + temporalite.duree_jours_rp(cat.ALERTE_JOURS_RP),
+            "alerte_entrepot_jusqu_a": debut + temporalite.duree_jours_rp(cat.ALERTE_ENTREPOT_JOURS_RP)}
 
 def rafraichir_catalogue(db: Session) -> None:
-    """Relit dans le catalogue, avant un calcul ou une lecture, les réglages des administrateurs (bâtiments et taux,
-    score_rp/admin.py) puis les monuments retenus (score_rp/monuments.py)."""
-    cat.appliquer_reglages(db.exec(select(models.ScoreCatalogueBatiments)).all(), db.exec(select(models.ScoreReglages)).all())
+    """Relit dans le catalogue, avant un calcul ou une lecture, les réglages des administrateurs (bâtiments, taux et
+    items complexes, score_rp/admin.py) puis les monuments retenus (score_rp/monuments.py)."""
+    cat.appliquer_reglages(db.exec(select(models.ScoreCatalogueBatiments)).all(), db.exec(select(models.ScoreReglages)).all(),
+                           db.exec(select(models.ScoreCatalogueItems)).all())
     M = models.ScoreMonuments
     cat.enregistrer_monuments(db.exec(select(M).where(M.status == "retenu").order_by(M.id)).all())
 
@@ -128,8 +150,9 @@ def charger(db: Session, civilisationID: int, avec=()):
         villes.update({ville.id: ville for ville in _villes(db, civID)})
     batiments = {b.id: b for b in _batiments_db(db, list(villes))}
     ids = list(batiments)
-    alimentations = db.exec(select(models.ScoreAlimentations).where(col(models.ScoreAlimentations.bonus_id).in_(ids))).all() if ids else []
-    items = db.exec(select(models.ScoreItems).where(col(models.ScoreItems.producteur_id).in_(ids))).all() if ids else []
+    P, R = models.ScoreProductions, models.ScoreReceptions
+    productions = db.exec(select(P).where(col(P.batiment_id).in_(ids)).order_by(P.id)).all() if ids else []
+    receptions = db.exec(select(R).where(col(R.receveur_id).in_(ids)).order_by(R.id)).all() if ids else []
     connexions = db.exec(select(models.ScoreConnexions).where(
         (col(models.ScoreConnexions.ville_a).in_(list(villes))) | (col(models.ScoreConnexions.ville_b).in_(list(villes))),
         col(models.ScoreConnexions.status).in_(CONNEXIONS_ACTIVES),
@@ -138,15 +161,14 @@ def charger(db: Session, civilisationID: int, avec=()):
         villes={villeID: ville.civilisation_id for villeID, ville in villes.items()},
         batiments=[Batiment(id=b.id, ville_id=b.ville_id, type=b.type, religion_id=b.religion_id,
                             animaux=lire_animaux(b.animaux), occupe=b.occupe_par is not None) for b in batiments.values()],
-        # Ce qu'une cession close ou échue avait branché n'est plus lu (cloturer_echues le supprimera)
-        alimentations=[Alimentation(id=a.id, source_id=a.source_id, bonus_id=a.bonus_id, item=a.item, cession_id=a.cession_id)
-                       for a in alimentations if a.source_id in batiments and (a.cession_id is None or a.cession_id in cessions)],
-        items=[ItemDonne(id=i.id, producteur_id=i.producteur_id, receveur_id=i.receveur_id, cession_id=i.cession_id)
-               for i in items if i.receveur_id in batiments and (i.cession_id is None or i.cession_id in cessions)],
+        productions=[Production(id=p.id, batiment_id=p.batiment_id, item=p.item, quantite=p.quantite) for p in productions],
+        receptions=[Reception(id=r.id, receveur_id=r.receveur_id, item=r.item) for r in receptions],
         connexions=[Connexion(id=c.id, ville_a=c.ville_a, ville_b=c.ville_b, etat=c.status, type=c.type, longueur=c.longueur,
                               relais=c.relais or 0, bateau_a=bool(c.bateau_a), bateau_b=bool(c.bateau_b),
-                              caravanier=bool(c.caravanier), gardee=connexion_gardee(c)) for c in connexions],
-        cessions=[Cession(id=c.id, cedant_id=c.cedant_id, acheteur_id=c.acheteur_id, batiment_id=c.batiment_id, nombre=c.nombre)
+                              caravanier=bool(c.caravanier), depuis_jours_rp=jours_rp_depuis(debut_interruption(db, c)))
+                    for c in connexions],
+        cessions=[Cession(id=c.id, cedant_id=c.cedant_id, acheteur_id=c.acheteur_id, item=c.item,
+                          cedant_ville_id=c.cedant_ville_id, acheteur_ville_id=c.acheteur_ville_id, nombre=c.nombre)
                   for c in cessions.values()],
     )
     return etat, villes, batiments
@@ -193,6 +215,11 @@ def _require_batiment(db: Session, user, batimentID: int) -> tuple[models.ScoreB
 def label_batiment(b) -> str:
     return (cat.batiment(b.type) or {}).get("label", b.type)
 
+def label_item(item: str | None) -> str:
+    if item in cat.ITEMS_BRUTS:
+        return cat.ITEMS_BRUTS[item]
+    return (cat.item(item or "") or {}).get("label", item or "?")
+
 def _religions(db: Session, ids) -> dict:
     religions = {}
     for religionID in {i for i in ids if i}:
@@ -202,12 +229,12 @@ def _religions(db: Session, ids) -> dict:
     return religions
 
 def _anomalies_par_batiment(resultat: dict, etat: Etat) -> dict:
-    # Une anomalie d'alimentation est rattachée au bâtiment à bonus, celle d'un item à son producteur
-    bonus = {a.id: a.bonus_id for a in etat.alimentations}
-    producteurs = {i.id: i.producteur_id for i in etat.items}
+    # Une anomalie de production est rattachée à son bâtiment, celle d'une réception au bâtiment qui reçoit
+    productions = {p.id: p.batiment_id for p in etat.productions}
+    receptions = {r.id: r.receveur_id for r in etat.receptions}
     par_batiment = {}
     for anomalie in resultat["anomalies"]:
-        batimentID = anomalie.get("batiment_id") or bonus.get(anomalie.get("alimentation_id")) or producteurs.get(anomalie.get("item_id"))
+        batimentID = anomalie.get("batiment_id") or productions.get(anomalie.get("production_id")) or receptions.get(anomalie.get("reception_id"))
         if batimentID:
             par_batiment.setdefault(batimentID, []).append(anomalie["message"])
     return par_batiment
@@ -232,27 +259,26 @@ def _batiment_infos(b: models.ScoreBatiments, resultat: dict, etat: Etat, religi
         "points": calcul.get("points") or {},
     }
     if details:
-        for cle in ("places", "places_libres", "places_cedees", "items_produits", "bonus_inutilises", "bonus_cedes", "items_recus"):
-            if cle in calcul:
-                infos[cle] = calcul[cle]
+        if "production" in calcul:
+            # Source : ce qu'elle produit dans l'inventaire ; pâturage : sa répartition déclarée
+            infos["production"] = calcul["production"]
+            if b.type == "paturage":
+                infos["repartition"] = {p.item: p.quantite for p in etat.productions if p.batiment_id == b.id}
         if info.get("categorie") == "bonus":
-            # Sources propres ; les places achetées se gèrent dans le commerce de la civilisation
-            infos["sources"] = [a.source_id for a in sorted(etat.alimentations, key=lambda a: a.id) if a.bonus_id == b.id and a.cession_id is None]
-            infos["sources_achetees"] = sum(1 for a in etat.alimentations if a.bonus_id == b.id and a.cession_id is not None)
-        if b.type in cat.receveurs():
-            infos["items_achetes"] = sum(1 for i in etat.items if i.receveur_id == b.id and i.cession_id is not None)
-            # Items qui ne passent plus (connexion coupée depuis peu) mais que l'entrepôt de la ville garde encore
-            infos["items_gardes"] = sum(1 for i in etat.items if i.receveur_id == b.id and resultat["items"].get(i.id, {}).get("garde"))
-        if cat.est_producteur(b.type):
-            repartition = {}
-            for item in sorted(etat.items, key=lambda i: i.id):
-                if item.producteur_id == b.id and item.cession_id is None:
-                    detail = resultat["items"].get(item.id, {})
-                    entree = repartition.setdefault(item.receveur_id, {"receveur_id": item.receveur_id, "nombre": 0, "points": 0})
-                    entree["nombre"] += 1
-                    entree["points"] += detail.get("points", 0)
-            infos["items"] = list(repartition.values())
+            production = next((p for p in etat.productions if p.batiment_id == b.id), None)
+            etat_production = resultat["productions"].get(production.id, {}) if production else {}
+            infos.update({"item": cat.item_fini(b.type), "entrees": cat.entrees(b.type),
+                          "quantite": production.quantite if production else 0, "produits": calcul.get("produits", 0),
+                          "production_max": calcul.get("production_max", cat.production_max(b.type)),
+                          "statut": etat_production.get("statut")})
+        if cat.produit_sans_source(b.type):
             infos["item"] = cat.item_fini(b.type)
+        if b.type in cat.receveurs():
+            infos["emplacements"] = cat.EMPLACEMENTS_PAR_BATIMENT
+            infos["items_recus"] = calcul.get("items_recus", 0)
+            infos["receptions"] = [{"id": r.id, "item": r.item, "label": label_item(r.item),
+                                    **{cle: resultat["receptions"].get(r.id, {}).get(cle) for cle in ("statut", "points", "unite", "degrade")}}
+                                   for r in etat.receptions if r.receveur_id == b.id]
         if b.id in anomalies:
             infos["anomalies"] = anomalies[b.id]
     return infos
@@ -263,6 +289,30 @@ def _religions_score(score: dict, religions: dict) -> list:
          for religionID, valeur in score["UR"].items()],
         key=lambda r: -r["UR"],
     )
+
+def _inventaire_infos(reseau: dict, villes: dict) -> dict:
+    """Un réseau de l'inventaire pour le site : ses villes et chaque item (produit, acheté, pris, cédé, libre)."""
+    return {
+        "reseau": reseau["reseau"],
+        "villes": [{"id": v, "title": villes[v].title} for v in reseau["villes"] if v in villes],
+        "items": [{"item": item, "label": label_item(item), "etage": etage(item), **compte}
+                  for item, compte in reseau["items"].items()],
+    }
+
+def _alertes(resultat: dict, etat: Etat, batiments: dict, ids: set[int]) -> list[dict]:
+    """Productions, réceptions et cessions des bâtiments `ids` qui ne sont pas servies normalement."""
+    alertes = []
+    for p in etat.productions:
+        statut = resultat["productions"].get(p.id, {}).get("statut")
+        if p.batiment_id in ids and statut not in (None, "servie"):
+            alertes.append({"genre": "production", "batiment_id": p.batiment_id, "nom": batiments[p.batiment_id].nom,
+                            "item": p.item, "label": label_item(p.item), "statut": statut})
+    for r in etat.receptions:
+        statut = resultat["receptions"].get(r.id, {}).get("statut")
+        if r.receveur_id in ids and statut not in (None, "servie"):
+            alertes.append({"genre": "reception", "batiment_id": r.receveur_id, "nom": batiments[r.receveur_id].nom,
+                            "item": r.item, "label": label_item(r.item), "statut": statut})
+    return alertes
 
 def score_ville(db: Session, user, villeID: int) -> dict:
     cloturer_echues(db)
@@ -296,14 +346,10 @@ def score_ville(db: Session, user, villeID: int) -> dict:
         "connexions": connexions_ville(db, user, ville, resultat, details),
     }
     if details:
-        # Bâtiments des autres villes du groupe : sources et receveurs possibles pour les chaînes de cette ville
-        donnees["autres_batiments"] = [_batiment_infos(b, resultat, etat, religions, villes, details, anomalies, db)
-                                       for b in batiments.values() if b.ville_id != villeID and b.ville_id in groupe["villes"]]
-        ici = {b.id for b in batiments.values() if b.ville_id == villeID}
-        donnees["inventaire"] = {
-            "places_libres": [p for p in resultat["inventaire"]["places_libres"] if p["source_id"] in ici],
-            "bonus_inutilises": [p for p in resultat["inventaire"]["bonus_inutilises"] if p["producteur_id"] in ici],
-        }
+        # Inventaire du réseau de la ville (toutes les villes reliées partagent le même)
+        reseau = next(r for r in resultat["inventaire"] if villeID in r["villes"])
+        donnees["inventaire"] = _inventaire_infos(reseau, villes)
+        donnees["alertes"] = _alertes(resultat, etat, batiments, {b.id for b in batiments.values() if b.ville_id == villeID})
     return donnees
 
 def score_civilisation(db: Session, user, civilisationID: int) -> dict:
@@ -321,7 +367,7 @@ def score_civilisation(db: Session, user, civilisationID: int) -> dict:
     nombre = {}
     for b in batiments.values():
         nombre[b.ville_id] = nombre.get(b.ville_id, 0) + 1
-    return {
+    donnees = {
         "civilisation": {"id": civilisation.id, "title": civilisation.title},
         "peut_modifier": peut_modifier(db, user, civilisationID),
         "details": details,
@@ -339,6 +385,12 @@ def score_civilisation(db: Session, user, civilisationID: int) -> dict:
             for g in resultat["groupes"] if g["civilisation_id"] == civilisationID and len([v for v in g["villes"] if v in visibles]) > 1
         ],
     }
+    if details:
+        # Un inventaire par réseau de villes reliées ; la plupart des civilisations n'en ont qu'un
+        donnees["inventaire"] = [_inventaire_infos(r, villes) for r in resultat["inventaire"] if r["civilisation_id"] == civilisationID]
+        donnees["alertes"] = _alertes(resultat, etat, batiments, {b.id for b in batiments.values()
+                                                                   if villes[b.ville_id].civilisation_id == civilisationID})
+    return donnees
 
 #endregion
 #region Déclaration
@@ -391,24 +443,6 @@ def description(db: Session, b: models.ScoreBatiments) -> str:
         texte += ", dans les remparts"
     return texte
 
-def _noms(db: Session, ids) -> str | None:
-    noms = []
-    for batimentID in ids:
-        b = db.get(models.ScoreBatiments, batimentID)
-        noms.append(b.nom if b else f"n° {batimentID}")
-    return ", ".join(noms) or None
-
-def _repartition_texte(db: Session, items) -> str | None:
-    compte = {}
-    for item in items:
-        compte[item.receveur_id] = compte.get(item.receveur_id, 0) + 1
-    morceaux = []
-    for receveurID, nombre in compte.items():
-        b = db.get(models.ScoreBatiments, receveurID)
-        nom = b.nom if b else f"n° {receveurID}"
-        morceaux.append(f"{nombre} × {nom}" if nombre > 1 else nom)
-    return ", ".join(morceaux) or None
-
 def _noter(db: Session, user, villeID: int, champs: list):
     # L'historique ne doit jamais faire échouer la déclaration elle-même
     try:
@@ -420,17 +454,58 @@ def _noter(db: Session, user, villeID: int, champs: list):
 def _champ(cle: str, label: str, avant, apres) -> dict:
     return {"champ": cle, "label": label, "format": "valeur", "avant": avant, "apres": apres}
 
-def _appliquer(db: Session, civilisationID: int, modification, avec=()):
-    """Applique `modification()` dans la session, refuse si elle crée une anomalie, sinon valide. `avec` : autres
-    civilisations concernées (connexion entre deux civilisations, ou bâtiment d'une ville reliée à une autre)."""
+def _compte_items(besoins: dict[str, int]) -> str:
+    return ", ".join(f"{n} × {label_item(item)}" for item, n in besoins.items() if n > 0)
+
+def _message_manque(db: Session, perte: dict, etat: Etat, resultat: dict) -> str:
+    """« Forge du Val : il manque 1 × Minerai dans l'inventaire » (ou « … dans une ville coupée »)."""
+    genre, ident = perte["genre"], perte["id"]
+    detail = resultat[genre][ident]
+    if genre == "productions":
+        production = next(p for p in etat.productions if p.id == ident)
+        b = db.get(models.ScoreBatiments, production.batiment_id)
+        besoins = {item: n * (detail["quantite"] - detail["produits"]) for item, n in cat.entrees(b.type).items()} if b else {}
+        qui = f"« {b.nom} »" if b else "Une production"
+    elif genre == "receptions":
+        reception = next(r for r in etat.receptions if r.id == ident)
+        b = db.get(models.ScoreBatiments, reception.receveur_id)
+        besoins = {reception.item: 1}
+        qui = f"« {b.nom} »" if b else "Une réception"
+    else:
+        cession = next(c for c in etat.cessions if c.id == ident)
+        acheteur = crud.get_civilisation_by_id(db, cession.acheteur_id)
+        if detail["statut"] == "sans_liaison":
+            return f"Cession à {acheteur.title if acheteur else 'une civilisation'} : aucune liaison commerciale ne la porte."
+        besoins = {cession.item: detail["nombre"] - detail["servies"]}
+        qui = f"La cession à {acheteur.title if acheteur else 'une civilisation'}"
+    ou = "dans une ville coupée de son réseau" if detail["statut"] == "suspendue" else "dans l'inventaire"
+    return f"{qui} : il manque {_compte_items(besoins) or 'des items'} {ou}."
+
+def _appliquer(db: Session, civilisationID: int, modification, avec=(), declarees=None, cessions: bool = True):
+    """Applique `modification()` dans la session, refuse si elle crée une anomalie ou si l'inventaire ne suffit pas,
+    sinon valide. `avec` : autres civilisations concernées (connexion entre deux civilisations, cession).
+
+    L'inventaire n'est jamais négatif : sont refusées une déclaration qui demande plus qu'il n'y a (`declarees()`,
+    appelée après la modification : les { (genre, id) } déclarés), et, si `cessions`, toute modification qui ferait
+    manquer une cession en cours (elle engage envers une autre civilisation). Les autres demandes qu'une modification
+    prive d'items (une forge qui produit moins, une source supprimée) passent en manque : elles reviendront quand
+    l'inventaire le permettra, et le site les signale."""
     avec = tuple(c for c in avec if c and c != civilisationID) or _voisines(db, civilisationID)
     avant = calculer(charger(db, civilisationID, avec)[0])
     try:
         resultat = modification()
         db.flush()
-        nouvelles = nouvelles_anomalies(avant, calculer(charger(db, civilisationID, avec)[0]))
+        etat = charger(db, civilisationID, avec)[0]
+        apres = calculer(etat)
+        nouvelles = nouvelles_anomalies(avant, apres)
         if nouvelles:
             messages = list(dict.fromkeys(a["message"] for a in nouvelles))
+            raise HTTPException(status_code=400, detail=" ".join(messages))
+        visees = declarees() if declarees else set()
+        pertes = [p for p in manques(avant, apres)
+                  if (p["genre"], p["id"]) in visees or (cessions and p["genre"] == "cessions")]
+        if pertes:
+            messages = list(dict.fromkeys(_message_manque(db, p, etat, apres) for p in pertes))
             raise HTTPException(status_code=400, detail=" ".join(messages))
         db.commit()
     except Exception:
@@ -455,53 +530,27 @@ def _voisines(db: Session, civilisationID: int) -> tuple:
                 autres.add(ville.civilisation_id)
     return tuple(sorted(autres))
 
-def _items_de(db: Session, producteurID: int, cessions: bool = False):
-    I = models.ScoreItems
-    conditions = [I.producteur_id == producteurID]
-    if not cessions:
-        conditions.append(I.cession_id.is_(None))
-    return db.exec(select(I).where(*conditions).order_by(I.id)).all()
+def _productions_de(db: Session, batimentID: int) -> list[models.ScoreProductions]:
+    P = models.ScoreProductions
+    return db.exec(select(P).where(P.batiment_id == batimentID).order_by(P.id)).all()
 
-def _alimentations_de(db: Session, colonne, batimentID: int):
-    A = models.ScoreAlimentations
-    return db.exec(select(A).where(getattr(A, colonne) == batimentID).order_by(A.id)).all()
+def _receptions_de(db: Session, batimentID: int) -> list[models.ScoreReceptions]:
+    R = models.ScoreReceptions
+    return db.exec(select(R).where(R.receveur_id == batimentID).order_by(R.id)).all()
 
-def _cede(db: Session, batimentID: int) -> int:
-    """Places ou bonus de ce bâtiment réservés par des cessions en cours."""
-    return sum(c.nombre for c in cessions_en_cours(db) if c.batiment_id == batimentID)
-
-def _elaguer_items(db: Session, producteur: models.ScoreBatiments):
-    # Un producteur ne donne pas plus d'items qu'il n'en produit, moins ce qu'il a cédé : ses derniers items donnés
-    # partent (s'il ne produit même plus ce qu'il a cédé, le calcul refusera la modification)
-    if cat.produit_sans_source(producteur.type):
-        capacite = cat.ITEMS_PAR_PRODUCTEUR_SANS_SOURCE
-    elif cat.est_producteur(producteur.type):
-        capacite = len(_alimentations_de(db, "bonus_id", producteur.id))
-    else:
-        return
-    for item in _items_de(db, producteur.id)[max(0, capacite - _cede(db, producteur.id)):]:
-        db.delete(item)
-
-def _elaguer_source(db: Session, source: models.ScoreBatiments):
-    # Pâturage qui a changé d'animaux : les alimentations dont l'item n'est plus produit, puis celles au-delà de ses
-    # places (moins les places cédées). Les places achetées par d'autres ne sont pas touchées : si le pâturage ne les
-    # fournit plus, le calcul refuse la modification.
-    produits = cat.items_bruts_produits(source.type, lire_animaux(source.animaux))
-    places = cat.places_source(source.type, lire_animaux(source.animaux)) - _cede(db, source.id)
-    gardees, touches = [], set()
-    for alimentation in _alimentations_de(db, "source_id", source.id):
-        if alimentation.cession_id is not None:
+def _elaguer_repartition(db: Session, paturage: models.ScoreBatiments):
+    # Pâturage qui a changé d'animaux : la répartition garde les items encore produits, et pas plus que ses items
+    animaux = lire_animaux(paturage.animaux)
+    produits = cat.items_bruts_produits(paturage.type, animaux)
+    restant = cat.places_source(paturage.type, animaux)
+    for ligne in _productions_de(db, paturage.id):
+        if ligne.item not in produits or restant <= 0:
+            db.delete(ligne)
             continue
-        if alimentation.item in produits and len(gardees) < places:
-            gardees.append(alimentation)
-        else:
-            touches.add(alimentation.bonus_id)
-            db.delete(alimentation)
-    db.flush()
-    for bonusID in touches:
-        bonus = db.get(models.ScoreBatiments, bonusID)
-        if bonus:
-            _elaguer_items(db, bonus)
+        if ligne.quantite > restant:
+            ligne.quantite = restant
+            db.add(ligne)
+        restant -= ligne.quantite
 
 def creer_batiment(db: Session, user, body: dict) -> dict:
     ville = crud.get_ville_by_id(db, body.get("ville_id") or 0)
@@ -546,7 +595,7 @@ def modifier_batiment(db: Session, user, batimentID: int, body: dict) -> dict:
         db.add(batiment)
         db.flush()
         if batiment.type == "paturage":
-            _elaguer_source(db, batiment)
+            _elaguer_repartition(db, batiment)
 
     _appliquer(db, ville.civilisation_id, modifier)
     db.refresh(batiment)
@@ -562,97 +611,96 @@ def supprimer_batiment(db: Session, user, batimentID: int) -> dict:
     if batiment.occupe_par is not None or db.exec(select(models.ScoreOccupations).where(
             models.ScoreOccupations.batiment_id == batiment.id, models.ScoreOccupations.status == "contestee")).first():
         raise HTTPException(status_code=400, detail="Ce bâtiment est occupé (ou sa reprise est contestée) : reprenez-le d'abord en RP")
-    cedes = [c for c in cessions_en_cours(db) if c.batiment_id == batiment.id]
-    if cedes:
-        acheteur = crud.get_civilisation_by_id(db, cedes[0].acheteur_id)
-        raise HTTPException(status_code=400, detail=f"Ce bâtiment est cédé à {acheteur.title if acheteur else 'une autre civilisation'} "
-                                                    f"jusqu'au {temporalite.date_rp_texte(cedes[0].fin_rp)} : il ne peut pas être supprimé avant.")
     texte, nom = description(db, batiment), batiment.nom
-    nourris = [a.bonus_id for a in _alimentations_de(db, "source_id", batiment.id)]
 
     def supprimer():
         crud_nettoyage.supprimer_batiment_score(db, batiment.id)
-        db.flush()
-        for bonusID in nourris:
-            bonus = db.get(models.ScoreBatiments, bonusID)
-            if bonus:
-                _elaguer_items(db, bonus)
 
+    # Ce qui puisait dans sa production passe en manque ; une cession qu'il fournissait empêche de le supprimer
     _appliquer(db, ville.civilisation_id, supprimer)
     _noter(db, user, ville.id, [_champ(f"batiment-{batimentID}", f"Bâtiment « {nom} »", texte, None)])
     return score_ville(db, user, ville.id)
 
-def _batiments_de_la_civilisation(db: Session, ids, civilisationID: int, quoi: str) -> list[models.ScoreBatiments]:
-    batiments = []
-    for batimentID in ids:
-        b = db.get(models.ScoreBatiments, batimentID)
-        ville = crud.get_ville_by_id(db, b.ville_id) if b else None
-        if not b or not ville or ville.civilisation_id != civilisationID:
-            raise HTTPException(status_code=400, detail=f"{quoi} doit être un bâtiment de la même civilisation")
-        batiments.append(b)
-    return batiments
+def _production_texte(lignes) -> str | None:
+    return ", ".join(f"{l.quantite} × {label_item(l.item)}" for l in lignes) or None
 
-def definir_sources(db: Session, user, bonusID: int, sources: list[int]) -> dict:
-    bonus, ville = _require_batiment(db, user, bonusID)
-    if (cat.batiment(bonus.type) or {}).get("categorie") != "bonus":
-        raise HTTPException(status_code=400, detail="Seul un bâtiment à bonus est alimenté par des sources")
-    if not isinstance(sources, list) or any(not isinstance(s, int) for s in sources):
-        raise HTTPException(status_code=400, detail="Liste de sources invalide")
-    if len(sources) > cat.sources_max(bonus.type):
-        raise HTTPException(status_code=400, detail=f"{cat.batiment(bonus.type)['label']} reçoit au plus {cat.sources_max(bonus.type)} sources")
-    _batiments_de_la_civilisation(db, set(sources), ville.civilisation_id, "Une source")
-    item = cat.batiment(bonus.type)["accepte"][0]
-    anciennes = [a for a in _alimentations_de(db, "bonus_id", bonus.id) if a.cession_id is None]
-    avant = _noms(db, [a.source_id for a in anciennes])
+def definir_production(db: Session, user, batimentID: int, body: dict) -> dict:
+    """Bâtiment à bonus : { quantite } (0 : il ne produit plus) ; pâturage : { repartition: { item: nombre } } (vide :
+    à parts égales). Refusé si l'inventaire ne suffit pas."""
+    batiment, ville = _require_batiment(db, user, batimentID)
+    info = cat.batiment(batiment.type) or {}
+    anciennes = _productions_de(db, batiment.id)
+    avant = _production_texte(anciennes)
+    if info.get("categorie") == "bonus":
+        maximum = cat.production_max(batiment.type)
+        quantite = _entier(body, "quantite", 0, maximum, f"{info['label']} produit de 0 à {maximum} items")
+        voulues = {cat.item_fini(batiment.type): quantite} if quantite else {}
+    elif batiment.type == "paturage":
+        repartition = body.get("repartition") or {}
+        animaux = lire_animaux(batiment.animaux)
+        produits = cat.items_bruts_produits(batiment.type, animaux)
+        places = cat.places_source(batiment.type, animaux)
+        if not isinstance(repartition, dict) or any(item not in produits for item in repartition):
+            raise HTTPException(status_code=400, detail="Le pâturage ne produit que les items de ses espèces")
+        voulues = {}
+        for item, nombre in repartition.items():
+            if not isinstance(nombre, int) or isinstance(nombre, bool) or nombre < 0:
+                raise HTTPException(status_code=400, detail="Répartition invalide")
+            if nombre:
+                voulues[item] = nombre
+        if sum(voulues.values()) > places:
+            raise HTTPException(status_code=400, detail=f"Le pâturage produit {places} items en tout")
+    else:
+        raise HTTPException(status_code=400, detail="Seuls un bâtiment à bonus et un pâturage déclarent ce qu'ils produisent")
 
     def remplacer():
-        # Une même source peut revenir plusieurs fois (une place chacune). Les places déjà branchées gardent leur
-        # ancienneté ; celles en trop sont retirées, les nouvelles ajoutées à la suite.
-        restantes = list(sources)
-        for alimentation in anciennes:
-            if alimentation.source_id in restantes:
-                restantes.remove(alimentation.source_id)
+        # Une ligne qui reste garde son ancienneté (l'ordre de service)
+        for ligne in anciennes:
+            if ligne.item in voulues:
+                ligne.quantite, ligne.updated_at = voulues.pop(ligne.item), dt.datetime.now()
+                db.add(ligne)
             else:
-                db.delete(alimentation)
-        for sourceID in restantes:
-            db.add(models.ScoreAlimentations(source_id=sourceID, bonus_id=bonus.id, item=item))
-        db.flush()
-        _elaguer_items(db, bonus)
+                db.delete(ligne)
+        for item, nombre in voulues.items():
+            db.add(models.ScoreProductions(batiment_id=batiment.id, item=item, quantite=nombre))
 
-    _appliquer(db, ville.civilisation_id, remplacer)
-    _noter(db, user, ville.id, [_champ(f"sources-{bonus.id}", f"Sources de « {bonus.nom} »", avant, _noms(db, sources))])
+    _appliquer(db, ville.civilisation_id, remplacer,
+               declarees=lambda: {("productions", l.id) for l in _productions_de(db, batiment.id)})
+    _noter(db, user, ville.id, [_champ(f"production-{batiment.id}", f"Production de « {batiment.nom} »", avant,
+                                       _production_texte(_productions_de(db, batiment.id)))])
     return score_ville(db, user, ville.id)
 
-def definir_items(db: Session, user, producteurID: int, repartition: list[dict]) -> dict:
-    producteur, ville = _require_batiment(db, user, producteurID)
-    if not cat.est_producteur(producteur.type):
-        raise HTTPException(status_code=400, detail="Ce bâtiment ne produit pas d'item fini")
-    if not isinstance(repartition, list):
-        raise HTTPException(status_code=400, detail="Répartition invalide")
-    voulus = []
-    for entree in repartition:
-        receveurID, nombre = (entree or {}).get("receveur_id"), (entree or {}).get("nombre")
-        if not isinstance(receveurID, int) or not isinstance(nombre, int) or isinstance(nombre, bool) or nombre < 0 or nombre > cat.EMPLACEMENTS_PAR_BATIMENT:
-            raise HTTPException(status_code=400, detail="Répartition invalide")
-        voulus += [receveurID] * nombre
-    _batiments_de_la_civilisation(db, set(voulus), ville.civilisation_id, "Un bâtiment renforcé")
-    anciens = _items_de(db, producteur.id)
-    avant = _repartition_texte(db, anciens)
+def definir_receptions(db: Session, user, batimentID: int, items: list) -> dict:
+    """Items finis ou complexes que reçoit un bâtiment civil, militaire ou religieux (EMPLACEMENTS_PAR_BATIMENT au
+    plus ; le même peut revenir). Refusé si l'inventaire ne suffit pas."""
+    batiment, ville = _require_batiment(db, user, batimentID)
+    if batiment.type not in cat.receveurs():
+        raise HTTPException(status_code=400, detail=f"{label_batiment(batiment)} ne reçoit pas d'items")
+    if not isinstance(items, list) or any(not isinstance(i, str) for i in items):
+        raise HTTPException(status_code=400, detail="Liste d'items invalide")
+    if len(items) > cat.EMPLACEMENTS_PAR_BATIMENT:
+        raise HTTPException(status_code=400, detail=f"Un bâtiment reçoit au plus {cat.EMPLACEMENTS_PAR_BATIMENT} items")
+    for item in items:
+        info = cat.item(item)
+        if info is None or batiment.type not in info["donne_a"]:
+            raise HTTPException(status_code=400, detail=f"{label_item(item)} ne se donne pas à : {label_batiment(batiment)}")
+    anciennes = _receptions_de(db, batiment.id)
+    avant = ", ".join(label_item(r.item) for r in anciennes) or None
 
     def remplacer():
-        # Les items déjà donnés au même bâtiment sont gardés (et leur ancienneté avec eux)
-        restants = list(voulus)
-        for item in anciens:
-            if item.receveur_id in restants:
-                restants.remove(item.receveur_id)
+        restants = list(items)
+        for ligne in anciennes:
+            if ligne.item in restants:
+                restants.remove(ligne.item)
             else:
-                db.delete(item)
-        for receveurID in restants:
-            db.add(models.ScoreItems(producteur_id=producteur.id, receveur_id=receveurID))
+                db.delete(ligne)
+        for item in restants:
+            db.add(models.ScoreReceptions(receveur_id=batiment.id, item=item))
 
-    _appliquer(db, ville.civilisation_id, remplacer)
-    _noter(db, user, ville.id, [_champ(f"items-{producteur.id}", f"Items de « {producteur.nom} »", avant,
-                                       _repartition_texte(db, _items_de(db, producteur.id)))])
+    _appliquer(db, ville.civilisation_id, remplacer,
+               declarees=lambda: {("receptions", l.id) for l in _receptions_de(db, batiment.id)})
+    _noter(db, user, ville.id, [_champ(f"receptions-{batiment.id}", f"Items reçus par « {batiment.nom} »", avant,
+                                       ", ".join(label_item(r.item) for r in _receptions_de(db, batiment.id)) or None)])
     return score_ville(db, user, ville.id)
 
 #endregion
@@ -783,8 +831,8 @@ def connexions_ville(db: Session, user, ville: models.Villes, resultat: dict | N
             "peut_modifier": bool(cotes),
             "peut_accepter": c.status == "proposee" and autre.civilisation_id != ville.civilisation_id and ville.civilisation_id in cotes and not ici_a,
             "peut_rouvrir": c.status == "coupee" and (c.coupe_par in cotes or bool(user and is_moderateur(user))),
-            # Coupée depuis peu : un entrepôt (dans la ville qui reçoit) garde les items jusqu'à cette heure
-            "garde_jusqu_a": fin_garde(c) if connexion_gardee(c) else None,
+            # Coupée ou occupée : ce qui passait par elle reste en alerte jusqu'à ces heures (sans, avec entrepôt)
+            **(fins_alerte(db, c) or {"alerte_jusqu_a": None, "alerte_entrepot_jusqu_a": None}),
         }
         if details and c.id in anomalies:
             info["anomalie"] = anomalies[c.id]
@@ -867,7 +915,7 @@ def modifier_connexion(db: Session, user, connexionID: int, body: dict) -> dict:
         connexion.updated_at = dt.datetime.now()
         db.add(connexion)
 
-    _appliquer(db, a.civilisation_id, modifier, avec=(b.civilisation_id,))
+    _appliquer(db, a.civilisation_id, modifier, avec=(b.civilisation_id,), cessions=False)
     db.refresh(connexion)
     _noter_connexion(db, user, connexion, a, b, avant, connexion_texte(connexion, a, b))
     return score_ville(db, user, body.get("depuis") if body.get("depuis") in (a.id, b.id) else a.id)
@@ -915,7 +963,7 @@ def _changer_statut(db: Session, user, connexionID: int, depuis: int | None, act
         connexion.updated_at = dt.datetime.now()
         db.add(connexion)
 
-    _appliquer(db, a.civilisation_id, changer, avec=(b.civilisation_id,))
+    _appliquer(db, a.civilisation_id, changer, avec=(b.civilisation_id,), cessions=False)
     db.refresh(connexion)
     _noter_connexion(db, user, connexion, a, b, avant, connexion_texte(connexion, a, b))
     if a.civilisation_id != b.civilisation_id:
@@ -952,7 +1000,7 @@ def supprimer_connexion(db: Session, user, connexionID: int, depuis: int | None 
     def supprimer():
         db.delete(connexion)
 
-    _appliquer(db, a.civilisation_id, supprimer, avec=(b.civilisation_id,))
+    _appliquer(db, a.civilisation_id, supprimer, avec=(b.civilisation_id,), cessions=False)
     _noter_connexion(db, user, connexion, a, b, avant, None)
     if a.civilisation_id != b.civilisation_id:
         autre = b if ville.civilisation_id == a.civilisation_id else a
@@ -968,25 +1016,11 @@ def _civilisation_courte(db: Session, civilisationID: int | None) -> dict | None
     civilisation = crud.get_civilisation_by_id(db, civilisationID) if civilisationID else None
     return {"id": civilisation.id, "title": civilisation.title} if civilisation else None
 
-def _nature(b: models.ScoreBatiments) -> str:
-    return "place" if (cat.batiment(b.type) or {}).get("categorie") == "source" else "bonus"
-
-def _items_cedes(b: models.ScoreBatiments) -> list[str]:
-    if _nature(b) == "place":
-        return list(cat.items_bruts_produits(b.type, lire_animaux(b.animaux)))
-    return [cat.item_fini(b.type)] if cat.item_fini(b.type) else []
-
-def cession_texte(db: Session, cession: models.ScoreCessions, b: models.ScoreBatiments | None = None) -> str:
-    """« 2 places de la source « Mine du Val » cédées à Crépuscule jusqu'au 3 mars de l'an 12 »."""
-    b = b or db.get(models.ScoreBatiments, cession.batiment_id)
+def cession_texte(db: Session, cession: models.ScoreCessions) -> str:
+    """« 2 × Pain cédés à Crépuscule jusqu'au 3 mars de l'an 12 »."""
     acheteur = _civilisation_courte(db, cession.acheteur_id)
-    n, pluriel = cession.nombre, "s" if cession.nombre > 1 else ""
-    nom = f"« {b.nom} »" if b else "d'un bâtiment supprimé"
-    if b and _nature(b) == "place":
-        quoi = f"{n} place{pluriel} de la source {nom} cédée{pluriel}"
-    else:
-        quoi = f"{n} bonus de {nom} cédé{pluriel}"
-    texte = f"{quoi} à {acheteur['title'] if acheteur else 'une civilisation disparue'}"
+    pluriel = "s" if cession.nombre > 1 else ""
+    texte = f"{cession.nombre} × {label_item(cession.item)} cédé{pluriel} à {acheteur['title'] if acheteur else 'une civilisation disparue'}"
     if cession.fin_rp:
         texte += f" jusqu'au {temporalite.date_rp_texte(cession.fin_rp)}"
     if cession.status != "active":
@@ -1001,68 +1035,50 @@ def _notifier_commerce(db: Session, user, civilisationID: int | None, titre: str
         db.rollback()
         print(f"Notification de commerce non envoyée : {e}")
 
-def _usage(db: Session, cession: models.ScoreCessions) -> list:
-    """Alimentations (place cédée) ou items (bonus cédé) que l'acheteur a branchés grâce à la cession."""
-    model = models.ScoreAlimentations if _nature(db.get(models.ScoreBatiments, cession.batiment_id)) == "place" else models.ScoreItems
-    return db.exec(select(model).where(model.cession_id == cession.id).order_by(model.id)).all()
+def _ville_courte(db: Session, user, villeID: int | None, villes: dict) -> dict | None:
+    ville = villes.get(villeID) or (crud.get_ville_by_id(db, villeID) if villeID else None)
+    if not ville:
+        return None
+    return {"id": ville.id, "title": ville.title} if _ville_visible(db, user, ville) else {"id": None, "title": "Ville privée"}
 
-def _usage_cible(ligne) -> int:
-    return ligne.bonus_id if isinstance(ligne, models.ScoreAlimentations) else ligne.receveur_id
-
-def _retirer_usage(db: Session, cession: models.ScoreCessions):
-    """Supprime ce que l'acheteur avait branché ; un bâtiment à bonus qui perd une place achetée perd ses derniers items."""
-    touches = set()
-    for ligne in _usage(db, cession):
-        if isinstance(ligne, models.ScoreAlimentations):
-            touches.add(ligne.bonus_id)
-        db.delete(ligne)
-    db.flush()
-    for bonusID in touches:
-        bonus = db.get(models.ScoreBatiments, bonusID)
-        if bonus:
-            _elaguer_items(db, bonus)
-
-def _batiment_court(db: Session, user, b: models.ScoreBatiments, villes: dict) -> dict:
-    ville = villes.get(b.ville_id) or crud.get_ville_by_id(db, b.ville_id)
-    visible = ville is not None and _ville_visible(db, user, ville)
-    return {"id": b.id, "nom": b.nom, "type": b.type, "label": label_batiment(b), "categorie": (cat.batiment(b.type) or {}).get("categorie"),
-            "ville_id": ville.id if visible else None, "ville": ville.title if visible else "Ville privée"}
-
-def _cession_infos(db: Session, user, cession: models.ScoreCessions, civilisationID: int, resultat: dict, batiments: dict, villes: dict) -> dict:
-    b = batiments.get(cession.batiment_id) or db.get(models.ScoreBatiments, cession.batiment_id)
+def _cession_infos(db: Session, user, cession: models.ScoreCessions, civilisationID: int, resultat: dict, villes: dict) -> dict:
     calcul = resultat["cessions"].get(cession.id, {})
-    usage = []
-    if cession.status == "active":
-        compte = {}
-        for ligne in _usage(db, cession):
-            compte[_usage_cible(ligne)] = compte.get(_usage_cible(ligne), 0) + 1
-        for cibleID, nombre in compte.items():
-            cible = batiments.get(cibleID) or db.get(models.ScoreBatiments, cibleID)
-            if cible:
-                usage.append({**_batiment_court(db, user, cible, villes), "nombre": nombre})
     return {
         "id": cession.id,
         "sens": "donnee" if cession.cedant_id == civilisationID else "recue",
-        "nature": _nature(b) if b else None,
-        "items": _items_cedes(b) if b else [],
-        "batiment": _batiment_court(db, user, b, villes) if b else None,
+        "item": cession.item,
+        "label": label_item(cession.item),
+        "etage": etage(cession.item),
+        "nombre": cession.nombre,
         "cedant": _civilisation_courte(db, cession.cedant_id),
         "acheteur": _civilisation_courte(db, cession.acheteur_id),
-        "nombre": cession.nombre,
-        "servies": calcul.get("servies", sum(u["nombre"] for u in usage)),
-        "usage": usage,
+        "cedant_ville": _ville_courte(db, user, cession.cedant_ville_id, villes),
+        "acheteur_ville": _ville_courte(db, user, cession.acheteur_ville_id, villes),
+        "servies": calcul.get("servies", 0),
+        "statut": calcul.get("statut"),
+        "lien": calcul.get("lien"),
         "fin_rp": cession.fin_rp.isoformat() if cession.fin_rp else None,
         "fin_rp_texte": temporalite.date_rp_texte(cession.fin_rp),
         "fin_at": cession.fin_at,
         "status": cession.status,
-        "lien": calcul.get("lien"),
-        "valide": calcul.get("valide", cession.status == "active"),
     }
+
+def _villes_partenaires(db: Session, user, etat: Etat, villes: dict, civilisationID: int, autre: int) -> list[dict]:
+    """Villes de `autre` au bout d'une connexion commerciale avec la civilisation (là où arrivent ses items), puis les
+    autres : l'acheteur choisit le réseau où les items arrivent."""
+    bouts = []
+    for c in etat.connexions:
+        civs = (etat.villes.get(c.ville_a), etat.villes.get(c.ville_b))
+        if civilisationID in civs and autre in civs and c.etat in ("ouverte", "occupee"):
+            bouts.append(c.ville_b if civs[1] == autre else c.ville_a)
+    toutes = [v.id for v in villes.values() if v.civilisation_id == autre]
+    ordre = list(dict.fromkeys(bouts + sorted(toutes, key=lambda v: villes[v].title.lower())))
+    return [{"id": v, "title": villes[v].title, "reliee": v in bouts} for v in ordre if _ville_visible(db, user, villes[v])]
 
 def commerce_civilisation(db: Session, user, civilisationID: int) -> dict:
     """Section « Commerce » de la fiche d'une civilisation (membres, dirigeants, modérateurs RP) : civilisations
-    reliées par une liaison commerciale, ce qu'elle peut céder, cessions données, reçues et récemment closes, et pour
-    chaque cession reçue les bâtiments qui peuvent s'en servir."""
+    reliées par une liaison commerciale (et leurs villes), items libres de chaque réseau qu'elle peut céder, cessions
+    données, reçues et récemment closes."""
     civilisation = crud.get_civilisation_by_id(db, civilisationID)
     if not civilisation or not crud_historique.peut_voir(db, user, "civilisation", civilisation):
         raise HTTPException(status_code=404, detail="La civilisation n'existe pas")
@@ -1071,7 +1087,6 @@ def commerce_civilisation(db: Session, user, civilisationID: int) -> dict:
     cloturer_echues(db)
     etat, villes, batiments = charger(db, civilisationID, _voisines(db, civilisationID))
     resultat = calculer(etat)
-    propres = {i: b for i, b in batiments.items() if villes.get(b.ville_id) and villes[b.ville_id].civilisation_id == civilisationID}
 
     partenaires = {}
     for (cedant, acheteur), lien in resultat["commerce"].items():
@@ -1080,31 +1095,24 @@ def commerce_civilisation(db: Session, user, civilisationID: int) -> dict:
         autre = acheteur if cedant == civilisationID else cedant
         entree = partenaires.setdefault(autre, {**(_civilisation_courte(db, autre) or {"id": autre, "title": "?"}), "vers": None, "depuis": None})
         entree["vers" if cedant == civilisationID else "depuis"] = lien
+    for autre, entree in partenaires.items():
+        entree["villes"] = _villes_partenaires(db, user, etat, villes, civilisationID, autre)
 
+    # Items libres de chaque réseau : ce qui peut se céder
     offres = []
-    for p in resultat["inventaire"]["places_libres"]:
-        if p["source_id"] in propres:
-            offres.append({**_batiment_court(db, user, propres[p["source_id"]], villes), "nature": "place", "items": p["items"], "nombre": p["nombre"]})
-    for p in resultat["inventaire"]["bonus_inutilises"]:
-        if p["producteur_id"] in propres:
-            offres.append({**_batiment_court(db, user, propres[p["producteur_id"]], villes), "nature": "bonus", "items": [p["item"]], "nombre": p["nombre"]})
-
-    en_cours = [_cession_infos(db, user, c, civilisationID, resultat, batiments, villes) for c in cessions_en_cours(db, civilisationID)]
-    C = models.ScoreCessions
-    closes = db.exec(select(C).where((C.cedant_id == civilisationID) | (C.acheteur_id == civilisationID), C.status != "active")
-                     .order_by(col(C.id).desc()).limit(10)).all()
-
-    # Bâtiments de la civilisation qui peuvent se servir d'une cession reçue (le site filtre selon l'item)
-    candidats = []
-    for b in propres.values():
-        sortie = resultat["batiments"].get(b.id, {})
-        info = cat.batiment(b.type) or {}
-        if not sortie.get("actif") or not (info.get("categorie") == "bonus" or b.type in cat.receveurs()):
+    for reseau in resultat["inventaire"]:
+        if reseau["civilisation_id"] != civilisationID:
             continue
-        candidats.append({**_batiment_court(db, user, b, villes), "accepte": list(info.get("accepte") or ()),
-                          "sources": sum(1 for a in etat.alimentations if a.bonus_id == b.id),
-                          "items_recus": sortie.get("items_recus", 0)})
+        infos = _inventaire_infos(reseau, villes)
+        items = [i for i in infos["items"] if i["libre"] > 0]
+        if items:
+            offres.append({"reseau": infos["reseau"], "villes": infos["villes"], "items": items})
 
+    en_cours = [_cession_infos(db, user, c, civilisationID, resultat, villes) for c in cessions_en_cours(db, civilisationID)]
+    C = models.ScoreCessions
+    closes = db.exec(select(C).where((C.cedant_id == civilisationID) | (C.acheteur_id == civilisationID), C.status != "active",
+                                     col(C.item).is_not(None))
+                     .order_by(col(C.id).desc()).limit(10)).all()
     return {
         "civilisation": {"id": civilisation.id, "title": civilisation.title},
         "peut_modifier": peut_modifier(db, user, civilisationID),
@@ -1113,8 +1121,7 @@ def commerce_civilisation(db: Session, user, civilisationID: int) -> dict:
         "offres": offres,
         "donnees": [c for c in en_cours if c["sens"] == "donnee"],
         "recues": [c for c in en_cours if c["sens"] == "recue"],
-        "closes": [_cession_infos(db, user, c, civilisationID, resultat, batiments, villes) for c in closes],
-        "candidats": candidats,
+        "closes": [_cession_infos(db, user, c, civilisationID, resultat, villes) for c in closes],
     }
 
 def _date_fin(valeur) -> tuple[dt.date, dt.datetime]:
@@ -1130,147 +1137,82 @@ def _date_fin(valeur) -> tuple[dt.date, dt.datetime]:
     return fin_rp, fin_at
 
 def creer_cession(db: Session, user, body: dict) -> dict:
+    """{ ville_id (réseau d'où partent les items), acheteur_id, acheteur_ville_id (réseau où ils arrivent ; par défaut
+    une ville au bout d'une liaison commerciale), item, nombre, fin_rp }."""
     cloturer_echues(db)
-    batiment, ville = _require_batiment(db, user, body.get("batiment_id") or 0)
+    ville = crud.get_ville_by_id(db, body.get("ville_id") or 0)
+    if not ville or not ville.civilisation_id:
+        raise HTTPException(status_code=404, detail="La ville n'existe pas")
     cedantID = ville.civilisation_id
+    _require_modifier(db, user, cedantID)
     acheteur = crud.get_civilisation_by_id(db, body.get("acheteur_id") or 0)
     if not acheteur or acheteur.id == cedantID:
         raise HTTPException(status_code=400, detail="Choisissez une autre civilisation, reliée à la vôtre")
-    nombre = _entier(body, "nombre", 1, cat.TAUX_MAX, "Nombre de places ou de bonus invalide")  # puis comparé à ce qui est libre
+    item = body.get("item")
+    if etage(item) is None:
+        raise HTTPException(status_code=400, detail="Choisissez un item de l'inventaire")
+    nombre = _entier(body, "nombre", 1, CESSION_MAX, "Nombre d'items invalide")
     fin_rp, fin_at = _date_fin(body.get("fin_rp"))
-    resultat = calculer(charger(db, cedantID, (acheteur.id,))[0])
+    etat, villes, _ = charger(db, cedantID, (acheteur.id,))
+    resultat = calculer(etat)
     if (cedantID, acheteur.id) not in resultat["commerce"]:
         raise HTTPException(status_code=400, detail=f"Aucune liaison commerciale vers {acheteur.title} : il faut une route avec caravanier, "
                                                     "ou une liaison maritime avec un bateau dans votre port")
-    sortie = resultat["batiments"].get(batiment.id, {})
-    if not sortie.get("actif"):
-        raise HTTPException(status_code=400, detail="Ce bâtiment ne compte pas pour l'instant : il n'a rien à céder")
-    if _nature(batiment) == "place":
-        libres = sortie.get("places_libres", 0)
-        quoi = "places libres" if libres > 1 else "place libre"
-    elif cat.est_producteur(batiment.type):
-        libres = sortie.get("bonus_inutilises", 0)
-        quoi = "bonus inutilisés" if libres > 1 else "bonus inutilisé"
-    else:
-        raise HTTPException(status_code=400, detail="Seules les sources et les bâtiments qui produisent un item se cèdent")
-    if nombre > libres:
-        raise HTTPException(status_code=400, detail=f"« {batiment.nom} » n'a que {libres} {quoi} : "
-                                                    "cessez d'abord d'alimenter ou de renforcer un bâtiment pour en libérer")
-    cession = models.ScoreCessions(cedant_id=cedantID, acheteur_id=acheteur.id, batiment_id=batiment.id, nombre=nombre,
+    # Seuls les items libres se cèdent : une cession passe avant les productions, elle ne doit priver aucune d'elles
+    reseau = next((r for r in resultat["inventaire"] if ville.id in r["villes"]), None)
+    libre = reseau["items"].get(item, {}).get("libre", 0) if reseau else 0
+    if nombre > libre:
+        raise HTTPException(status_code=400, detail=f"Il manque {_compte_items({item: nombre - libre})} libres dans l'inventaire "
+                                                    f"de {ville.title} ({libre} libre{'s' if libre > 1 else ''})")
+    acheteur_villeID = body.get("acheteur_ville_id")
+    if acheteur_villeID is None:
+        possibles = _villes_partenaires(db, user, etat, villes, cedantID, acheteur.id)
+        acheteur_villeID = possibles[0]["id"] if possibles else None
+    arrivee = villes.get(acheteur_villeID)
+    if not arrivee or arrivee.civilisation_id != acheteur.id:
+        raise HTTPException(status_code=400, detail=f"Choisissez une ville de {acheteur.title} où arrivent les items")
+    cession = models.ScoreCessions(cedant_id=cedantID, acheteur_id=acheteur.id, item=item, nombre=nombre,
+                                   cedant_ville_id=ville.id, acheteur_ville_id=arrivee.id,
                                    fin_rp=fin_rp, fin_at=fin_at, status="active", created_by=user.id)
 
     def ajouter():
         db.add(cession)
+        db.flush()
         return cession
 
-    _appliquer(db, cedantID, ajouter, avec=(acheteur.id,))
+    _appliquer(db, cedantID, ajouter, avec=(acheteur.id,), declarees=lambda: {("cessions", cession.id)})
     db.refresh(cession)
-    texte = cession_texte(db, cession, batiment)
+    texte = cession_texte(db, cession)
     _noter(db, user, ville.id, [_champ(f"cession-{cession.id}", "Cession", None, texte)])
     cedant = crud.get_civilisation_by_id(db, cedantID)
-    _notifier_commerce(db, user, acheteur.id, f"{cedant.title if cedant else 'Une civilisation'} vous cède "
-                       + (f"{nombre} place{'s' if nombre > 1 else ''} de source" if _nature(batiment) == "place" else f"{nombre} bonus"),
-                       f"{texte}. Branchez-la sur vos bâtiments depuis le commerce de votre civilisation.")
+    _notifier_commerce(db, user, acheteur.id, f"{cedant.title if cedant else 'Une civilisation'} vous cède {nombre} × {label_item(item)}",
+                       f"{texte}. Les items arrivent dans l'inventaire de {arrivee.title} : vos bâtiments peuvent s'en servir.")
     return commerce_civilisation(db, user, cedantID)
 
-def _require_cession(db: Session, cessionID: int) -> tuple[models.ScoreCessions, models.ScoreBatiments]:
+def _require_cession(db: Session, cessionID: int) -> models.ScoreCessions:
     cession = db.get(models.ScoreCessions, cessionID)
-    batiment = db.get(models.ScoreBatiments, cession.batiment_id) if cession else None
-    if not cession or not batiment:
+    if not cession or cession.item is None:
         raise HTTPException(status_code=404, detail="La cession n'existe pas")
-    return cession, batiment
-
-def utiliser_cession(db: Session, user, cessionID: int, cibles: list[dict]) -> dict:
-    """L'acheteur répartit ce qu'il a reçu : [{ batiment_id, nombre }] (une place de source par bâtiment à bonus, des
-    bonus jusqu'à 3 par bâtiment renforcé) ; remplace la répartition précédente."""
-    cloturer_echues(db)
-    cession, source = _require_cession(db, cessionID)
-    if not peut_modifier(db, user, cession.acheteur_id):
-        raise HTTPException(status_code=403, detail="Seuls les dirigeants de la civilisation acheteuse et les modérateurs RP utilisent cette cession")
-    if cession.id not in {c.id for c in cessions_en_cours(db, cession.acheteur_id)}:
-        raise HTTPException(status_code=400, detail="Cette cession est terminée")
-    if not isinstance(cibles, list):
-        raise HTTPException(status_code=400, detail="Répartition invalide")
-    voulus = []
-    for entree in cibles:
-        cibleID, nombre = (entree or {}).get("batiment_id"), (entree or {}).get("nombre")
-        if not isinstance(cibleID, int) or not isinstance(nombre, int) or isinstance(nombre, bool) or nombre < 0 or nombre > cat.EMPLACEMENTS_PAR_BATIMENT:
-            raise HTTPException(status_code=400, detail="Répartition invalide")
-        voulus += [cibleID] * nombre
-    if len(voulus) > cession.nombre:
-        raise HTTPException(status_code=400, detail=f"La cession ne porte que sur {cession.nombre} place{'s' if cession.nombre > 1 else ''} ou bonus")
-    nature = _nature(source)
-    cibles_db = {b.id: b for b in _batiments_de_la_civilisation(db, set(voulus), cession.acheteur_id, "Un bâtiment qui s'en sert")}
-    items = {}
-    if nature == "place":
-        produits = cat.items_bruts_produits(source.type, lire_animaux(source.animaux))
-        for cibleID, cible in cibles_db.items():
-            communs = [i for i in produits if i in ((cat.batiment(cible.type) or {}).get("accepte") or ())]
-            if not communs:
-                raise HTTPException(status_code=400, detail=f"« {cible.nom} » ne transforme pas ce que fournit « {source.nom} »")
-            items[cibleID] = communs[0]
-    anciens = _usage(db, cession)
-    avant = _repartition_cession(db, anciens)
-
-    def remplacer():
-        restants = list(voulus)
-        retires = set()
-        for ligne in anciens:
-            if _usage_cible(ligne) in restants:
-                restants.remove(_usage_cible(ligne))
-            else:
-                if nature == "place":
-                    retires.add(ligne.bonus_id)
-                db.delete(ligne)
-        for cibleID in restants:
-            if nature == "place":
-                db.add(models.ScoreAlimentations(source_id=source.id, bonus_id=cibleID, item=items[cibleID], cession_id=cession.id))
-            else:
-                db.add(models.ScoreItems(producteur_id=source.id, receveur_id=cibleID, cession_id=cession.id))
-        db.flush()
-        for bonusID in retires:
-            bonus = db.get(models.ScoreBatiments, bonusID)
-            if bonus:
-                _elaguer_items(db, bonus)
-
-    _appliquer(db, cession.acheteur_id, remplacer, avec=(cession.cedant_id,))
-    apres = _repartition_cession(db, _usage(db, cession))
-    villes = {cible.ville_id for cible in cibles_db.values()} | {
-        b.ville_id for b in (db.get(models.ScoreBatiments, _usage_cible(l)) for l in anciens) if b}
-    for villeID in villes:
-        _noter(db, user, villeID, [_champ(f"cession-{cession.id}", f"Achat « {source.nom} »", avant, apres)])
-    return commerce_civilisation(db, user, cession.acheteur_id)
-
-def _repartition_cession(db: Session, lignes) -> str | None:
-    compte = {}
-    for ligne in lignes:
-        compte[_usage_cible(ligne)] = compte.get(_usage_cible(ligne), 0) + 1
-    morceaux = []
-    for cibleID, nombre in compte.items():
-        b = db.get(models.ScoreBatiments, cibleID)
-        nom = b.nom if b else f"n° {cibleID}"
-        morceaux.append(f"{nombre} × {nom}" if nombre > 1 else nom)
-    return ", ".join(morceaux) or None
+    return cession
 
 def annuler_cession(db: Session, user, cessionID: int, depuis: int | None = None) -> dict:
-    """L'acheteur renonce à une cession (ou un modérateur RP l'annule) : ce qu'il avait branché disparaît, les places
-    ou les bonus reviennent au cédant. Le cédant, lui, attend la fin qu'il a fixée."""
-    cession, batiment = _require_cession(db, cessionID)
+    """L'acheteur renonce à une cession (ou un modérateur RP l'annule) : les items reviennent dans l'inventaire du
+    cédant ; ce que l'acheteur en faisait passe en manque. Le cédant, lui, attend la fin qu'il a fixée."""
+    cession = _require_cession(db, cessionID)
     if cession.status != "active":
         raise HTTPException(status_code=400, detail="Cette cession est déjà terminée")
     if not (is_moderateur(user) or peut_modifier(db, user, cession.acheteur_id)):
         if peut_modifier(db, user, cession.cedant_id):
             raise HTTPException(status_code=403, detail="Une cession court jusqu'à la date fixée : seule la civilisation qui la reçoit peut y renoncer")
         raise HTTPException(status_code=403, detail="Seuls les dirigeants de la civilisation acheteuse et les modérateurs RP annulent cette cession")
-    texte = cession_texte(db, cession, batiment)
+    texte = cession_texte(db, cession)
 
     def annuler():
-        _retirer_usage(db, cession)
         cession.status = "annulee"
         db.add(cession)
 
-    _appliquer(db, cession.acheteur_id, annuler, avec=(cession.cedant_id,))
-    _noter(db, user, batiment.ville_id, [_champ(f"cession-{cession.id}", "Cession", texte, cession_texte(db, cession, batiment))])
+    _appliquer(db, cession.acheteur_id, annuler, avec=(cession.cedant_id,), cessions=False)
+    _noter(db, user, cession.cedant_ville_id, [_champ(f"cession-{cession.id}", "Cession", texte, cession_texte(db, cession))])
     acheteur = crud.get_civilisation_by_id(db, cession.acheteur_id)
     _notifier_commerce(db, user, cession.cedant_id, f"{acheteur.title if acheteur else 'Une civilisation'} renonce à une cession", texte)
     if is_moderateur(user) and not peut_modifier(db, user, cession.acheteur_id):
@@ -1279,8 +1221,8 @@ def annuler_cession(db: Session, user, cessionID: int, depuis: int | None = None
     return commerce_civilisation(db, user, retour)
 
 def cloturer_echues(db: Session, notifier: bool = True) -> int:
-    """Clôt les cessions arrivées à leur terme : ce que l'acheteur avait branché disparaît, les deux civilisations sont
-    prévenues et leur population recalculée. Appelée à la lecture des scores ; ne lève jamais d'erreur."""
+    """Clôt les cessions arrivées à leur terme : les items reviennent au cédant, les deux civilisations sont prévenues
+    et leur population recalculée. Appelée à la lecture des scores ; ne lève jamais d'erreur."""
     C = models.ScoreCessions
     try:
         echues = db.exec(select(C).where(C.status == "active", col(C.fin_at).is_not(None), col(C.fin_at) <= dt.datetime.now())).all()
@@ -1292,8 +1234,6 @@ def cloturer_echues(db: Session, notifier: bool = True) -> int:
             textes.append((cession, cession_texte(db, cession)))
             cession.status = "terminee"
             db.add(cession)
-            db.flush()
-            _retirer_usage(db, cession)
             civilisations |= {cession.cedant_id, cession.acheteur_id}
         db.commit()
         for civilisationID in civilisations:
@@ -1309,26 +1249,11 @@ def cloturer_echues(db: Session, notifier: bool = True) -> int:
         return 0
 
 def detacher_ville_du_commerce(db: Session, villeID: int):
-    """Une ville qui change de civilisation : les cessions de ses bâtiments sont annulées, et ce qu'elle avait branché
-    grâce aux cessions de sa civilisation d'avant est retiré."""
-    ids = [b.id for b in _batiments_db(db, [villeID])]
-    if not ids:
-        return
-    for cession in cessions_en_cours(db):
-        if cession.batiment_id in ids:
-            _retirer_usage(db, cession)
-            cession.status = "annulee"
-            db.add(cession)
-    A, I = models.ScoreAlimentations, models.ScoreItems
-    for ligne in db.exec(select(A).where(col(A.bonus_id).in_(ids), col(A.cession_id).is_not(None))).all():
-        db.delete(ligne)
-    for ligne in db.exec(select(I).where(col(I.receveur_id).in_(ids), col(I.cession_id).is_not(None))).all():
-        db.delete(ligne)
-    db.flush()
-    for batimentID in ids:
-        b = db.get(models.ScoreBatiments, batimentID)
-        if b:
-            _elaguer_items(db, b)
+    """Une ville qui change de civilisation : les cessions qui partaient de son réseau ou y arrivaient sont annulées."""
+    C = models.ScoreCessions
+    for cession in db.exec(select(C).where(C.status == "active", (C.cedant_ville_id == villeID) | (C.acheteur_ville_id == villeID))).all():
+        cession.status = "annulee"
+        db.add(cession)
     db.commit()
 
 #endregion

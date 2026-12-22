@@ -6,7 +6,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from starlette.exceptions import HTTPException as StarletteHTTPException
 from contextlib import asynccontextmanager
 
-from .db.database import get_db, create_db_and_tables, check_database_tables, migrate_commerces_owner_to_members, migrate_livres_civilisation_to_liens, migrate_catalogue_prix_en_petits_tetras, supprimer_ajustements_population, separer_logements, passer_au_systeme_de_production
+from .db.database import get_db, create_db_and_tables, check_database_tables, migrate_commerces_owner_to_members, migrate_livres_civilisation_to_liens, migrate_catalogue_prix_en_petits_tetras, supprimer_ajustements_population, separer_logements, passer_au_systeme_de_production, supprimer_anciennes_liaisons
 
 from .core import utils
 from topazdevsdk import colors
@@ -61,6 +61,7 @@ async def lifespan(app_: FastAPI):
     supprimer_ajustements_population()
     separer_logements()
     passer_au_systeme_de_production()
+    supprimer_anciennes_liaisons()
     print(f"{colors.BColors.GREEN}INFO{colors.BColors.END}:     Base de données initialisée.")
     print(f"{colors.BColors.GREEN}INFO{colors.BColors.END}:     -------------------")
     

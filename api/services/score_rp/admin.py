@@ -4,11 +4,15 @@ Administration du catalogue du score RP : page « Bâtiments du score RP », ré
 - Les bâtiments du code (catalogue.BATIMENTS_BASE) se modifient ou se retirent ; on en ajoute de nouveaux. Chaque
   changement est une ligne de scorecataloguebatiments (définition complète, ou supprime=True pour un type du code
   retiré) ; « rétablir » efface la ligne et rend la valeur du code.
-- Les taux (catalogue.REGLAGES : places d'une source, d'un pâturage mixte, sources d'un bâtiment à bonus) sont des
-  lignes de scorereglages. Une source ou un bâtiment à bonus peut aussi avoir son propre taux (places, sources_max).
-- Garde-fous : la catégorie d'un type ne change pas ; un type déclaré dans une ville, ou que le code ou un item fini
-  nomme (catalogue.types_requis), ne se supprime pas. Baisser un taux ne supprime rien : ce qui dépasse devient une
-  anomalie du calcul (source pleine, bonus plein), comme une erreur de saisie.
+- Les taux (catalogue.REGLAGES : items d'une source, production d'un bâtiment à bonus, emplacements, points, délais
+  d'alerte) sont des lignes de scorereglages. Une source ou un bâtiment à bonus peut aussi avoir son propre taux
+  (places, production_max).
+- Les items complexes (catalogue.ITEMS_COMPLEXES : recette d'items finis, bâtiments qui les reçoivent) sont des lignes
+  de scorecatalogueitems. Un bâtiment à bonus qui produit un item complexe prend sa recette (pas d'« accepte »).
+- Garde-fous : la catégorie d'un type ne change pas ; un type déclaré dans une ville, ou que le code ou un item
+  nomme (catalogue.types_requis), ne se supprime pas ; un item complexe produit par un bâtiment ou reçu dans une ville
+  non plus. Baisser un taux ne supprime rien : ce qui dépasse devient une anomalie du calcul ou une demande qui
+  manque d'items.
 - Après chaque changement, le catalogue est relu et les civilisations qui ont ce type sont recalculées (population,
   armée, religions).
 """
@@ -30,9 +34,20 @@ POINTS_MAX = 1000
 CLE = re.compile(r"^[a-z][a-z0-9_]{1,39}$")
 LIMITES = (None, "ville", "civilisation", "port")
 CATEGORIES_CREABLES = ("source", "civil", "militaire", "religieux", "bonus", "special", "monument")
+CATEGORIES_RECEVEURS = ("civil", "militaire", "religieux")
+RECETTE_MAX = 4                     # items finis différents dans une recette
 
 
 #region Lecture
+
+def _items_utilises(db: Session) -> dict[str, int]:
+    """Productions et réceptions déclarées, par item."""
+    compte = {}
+    for item in db.exec(select(models.ScoreProductions.item)).all():
+        compte[item] = compte.get(item, 0) + 1
+    for item in db.exec(select(models.ScoreReceptions.item)).all():
+        compte[item] = compte.get(item, 0) + 1
+    return compte
 
 def _declares(db: Session) -> dict[str, int]:
     B = models.ScoreBatiments
@@ -50,7 +65,7 @@ def _definition_publique(cle: str, info: dict) -> dict:
         "item": info.get("item"),
         "effet": info.get("effet"),
         "places": info.get("places"),
-        "sources_max": info.get("sources_max"),
+        "production_max": info.get("production_max") or info.get("sources_max"),
     }
 
 def catalogue_admin(db: Session) -> dict:
@@ -73,6 +88,11 @@ def catalogue_admin(db: Session) -> dict:
     retires = [{**_definition_publique(cle, cat.BATIMENTS_BASE[cle]), "declares": declares.get(cle, 0)}
                for cle, ligne in lignes.items() if ligne.supprime and cle in cat.BATIMENTS_BASE]
     reglages = {cle: getattr(cat, info["constante"]) for cle, info in cat.REGLAGES.items()}
+    utilises = _items_utilises(db)
+    complexes = [{"item": cle, "label": info["label"], "recette": dict(info["recette"]), "donne_a": list(info["donne_a"]),
+                  "unite": info["unite"], "produit_par": [t for t, b in cat.BATIMENTS.items() if b.get("item") == cle],
+                  "utilise": utilises.get(cle, 0)}
+                 for cle, info in cat.ITEMS_COMPLEXES.items()]
     return {
         "batiments": batiments,
         "retires": retires,
@@ -81,8 +101,12 @@ def catalogue_admin(db: Session) -> dict:
         "categories": {cle: label for cle, label in cat.CATEGORIES.items() if cle in CATEGORIES_CREABLES or cle == "connexion"},
         "categories_creables": list(CATEGORIES_CREABLES),
         "items_bruts": [{"item": cle, "label": label} for cle, label in cat.ITEMS_BRUTS.items()],
-        "items_finis": [{"item": cle, "label": info["label"], "donne_a": list(info["donne_a"]), "unite": info["unite"]}
+        "items_finis": [{"item": cle, "label": info["label"], "donne_a": list(info["donne_a"]), "unite": info["unite"],
+                         "sans_source": bool(info.get("sans_source"))}
                         for cle, info in cat.ITEMS_FINIS.items()],
+        "items_complexes": complexes,
+        "receveurs_possibles": [{"type": t, "label": b["label"]} for t, b in cat.BATIMENTS.items()
+                                if b["categorie"] in CATEGORIES_RECEVEURS and not t.startswith(cat.PREFIXE_MONUMENT)],
         "unites": list(cat.UNITES),
         "taux_max": cat.TAUX_MAX,
     }
@@ -148,16 +172,21 @@ def _definition(body: dict, categorie: str, ancienne: dict | None) -> dict:
         if places:
             definition["places"] = places
     if categorie == "bonus":
-        accepte = _items(body.get("accepte") or [], cat.ITEMS_BRUTS, "Ce que transforme le bâtiment")
-        if not accepte:
-            raise HTTPException(status_code=400, detail="Un bâtiment à bonus transforme au moins un item brut")
-        definition["accepte"] = accepte
-        if cat.item(body.get("item") or "") is None:
-            raise HTTPException(status_code=400, detail="Choisissez l'item fini que produit le bâtiment à bonus")
-        definition["item"] = body["item"]
-        sources = _taux(body.get("sources_max"), "Sources du bâtiment à bonus")
-        if sources:
-            definition["sources_max"] = sources
+        produit = body.get("item") or ""
+        if cat.est_complexe(produit):
+            if body.get("accepte"):
+                raise HTTPException(status_code=400, detail="Un bâtiment qui produit un item complexe prend sa recette : il ne transforme pas d'item brut")
+        else:
+            if produit not in cat.ITEMS_FINIS or cat.ITEMS_FINIS[produit].get("sans_source"):
+                raise HTTPException(status_code=400, detail="Choisissez l'item fini ou complexe que produit le bâtiment à bonus")
+            accepte = _items(body.get("accepte") or [], cat.ITEMS_BRUTS, "Ce que transforme le bâtiment")
+            if not accepte:
+                raise HTTPException(status_code=400, detail="Un bâtiment à bonus transforme au moins un item brut")
+            definition["accepte"] = accepte
+        definition["item"] = produit
+        production = _taux(body.get("production_max", body.get("sources_max")), "Production du bâtiment à bonus")
+        if production:
+            definition["production_max"] = production
     if categorie == "special" and body.get("item"):
         if body["item"] not in cat.ITEMS_FINIS:
             raise HTTPException(status_code=400, detail="Item fini inconnu")
@@ -248,6 +277,64 @@ def retablir_type(db: Session, user, cle: str) -> dict:
     _recalculer(db, {cle})
     return catalogue_admin(db)
 
+def _definition_item(body: dict) -> dict:
+    definition = {"label": _texte(body.get("label"), LABEL_MAX, "Le nom", requis=True)}
+    recette = body.get("recette")
+    if not isinstance(recette, dict) or not 1 <= len(recette) <= RECETTE_MAX:
+        raise HTTPException(status_code=400, detail=f"Recette : de 1 à {RECETTE_MAX} items finis")
+    propre = {}
+    for item, nombre in recette.items():
+        if item not in cat.ITEMS_FINIS:
+            raise HTTPException(status_code=400, detail="Recette : choisissez des items finis de la liste")
+        if not isinstance(nombre, int) or isinstance(nombre, bool) or not 1 <= nombre <= cat.TAUX_MAX:
+            raise HTTPException(status_code=400, detail=f"Recette : de 1 à {cat.TAUX_MAX} de chaque item")
+        propre[item] = nombre
+    definition["recette"] = propre
+    possibles = {t for t, b in cat.BATIMENTS.items() if b["categorie"] in CATEGORIES_RECEVEURS}
+    donne_a = body.get("donne_a")
+    if not isinstance(donne_a, list) or not donne_a or any(t not in possibles for t in donne_a):
+        raise HTTPException(status_code=400, detail="Choisissez les bâtiments civils, militaires ou religieux qui le reçoivent")
+    definition["donne_a"] = list(dict.fromkeys(donne_a))
+    if body.get("unite") not in cat.UNITES:
+        raise HTTPException(status_code=400, detail="Unité : UC, UM ou UR")
+    definition["unite"] = body["unite"]
+    return definition
+
+def enregistrer_item(db: Session, user, cle: str, body: dict, creation: bool) -> dict:
+    """Crée (creation) ou modifie un item complexe."""
+    service.rafraichir_catalogue(db)
+    if creation:
+        if not isinstance(cle, str) or not CLE.match(cle):
+            raise HTTPException(status_code=400, detail="Identifiant : lettres minuscules sans accent, chiffres et _, 2 à 40 caractères (ex. festin)")
+        if cle in cat.ITEMS_COMPLEXES or cle in cat.ITEMS_FINIS or cle in cat.ITEMS_BRUTS:
+            raise HTTPException(status_code=400, detail="Cet identifiant est déjà pris par un autre item")
+    elif cle not in cat.ITEMS_COMPLEXES:
+        raise HTTPException(status_code=404, detail="Cet item complexe n'existe pas")
+    definition = _definition_item(body)
+    ligne = db.get(models.ScoreCatalogueItems, cle) or models.ScoreCatalogueItems(item=cle)
+    ligne.definition = json.dumps(definition, ensure_ascii=False)
+    ligne.updated_by, ligne.updated_at = user.id, dt.datetime.now()
+    db.add(ligne)
+    db.commit()
+    _recalculer(db, {t for t, b in cat.BATIMENTS.items() if b.get("item") == cle} | set(definition["donne_a"]))
+    return catalogue_admin(db)
+
+def supprimer_item(db: Session, user, cle: str) -> dict:
+    service.rafraichir_catalogue(db)
+    if cle not in cat.ITEMS_COMPLEXES:
+        raise HTTPException(status_code=404, detail="Cet item complexe n'existe pas")
+    producteurs = [b["label"] for b in cat.BATIMENTS.values() if b.get("item") == cle]
+    if producteurs:
+        raise HTTPException(status_code=400, detail=f"« {cat.ITEMS_COMPLEXES[cle]['label']} » est produit par : {', '.join(producteurs)}. Modifiez d'abord ce bâtiment")
+    utilise = _items_utilises(db).get(cle, 0)
+    if utilise:
+        raise HTTPException(status_code=400, detail=f"« {cat.ITEMS_COMPLEXES[cle]['label']} » est déclaré {utilise} fois dans les villes : retirez-le d'abord")
+    ligne = db.get(models.ScoreCatalogueItems, cle)
+    if ligne:
+        db.delete(ligne)
+        db.commit()
+    return catalogue_admin(db)
+
 def modifier_reglages(db: Session, user, valeurs: dict) -> dict:
     if not isinstance(valeurs, dict):
         raise HTTPException(status_code=400, detail="Réglages invalides")
@@ -268,7 +355,7 @@ def modifier_reglages(db: Session, user, valeurs: dict) -> dict:
         db.add(reglage)
     db.commit()
     service.rafraichir_catalogue(db)
-    _recalculer(db, {cle for cle, info in cat.BATIMENTS.items() if info["categorie"] in ("source", "bonus")})
+    _recalculer(db, set(cat.BATIMENTS))
     return catalogue_admin(db)
 
 #endregion

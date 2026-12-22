@@ -40,15 +40,12 @@ class BatimentUpdate(BaseModel):
     animaux: dict[str, int] | None = None
     interieur_remparts: bool | None = None
 
-class SourcesUpdate(BaseModel):
-    sources: list[int]                      # identifiants des sources, 4 au plus par défaut
+class ProductionUpdate(BaseModel):
+    quantite: int | None = None             # bâtiment à bonus : items produits (0 : plus rien), 4 au plus par défaut
+    repartition: dict[str, int] | None = None  # pâturage : { item brut: nombre } (vide : à parts égales)
 
-class RepartitionEntree(BaseModel):
-    receveur_id: int
-    nombre: int
-
-class ItemsUpdate(BaseModel):
-    receveurs: list[RepartitionEntree]      # items finis donnés à chaque bâtiment renforcé
+class ReceptionsUpdate(BaseModel):
+    items: list[str]                        # items finis ou complexes reçus, 2 au plus par défaut
 
 class ConnexionCreate(BaseModel):
     ville_id: int                           # ville d'où on la déclare (sa civilisation propose)
@@ -62,17 +59,12 @@ class ConnexionCreate(BaseModel):
     bateau_b: bool | None = False           # maritime : bateau au port de l'autre ville
 
 class CessionCreate(BaseModel):
-    batiment_id: int                        # source (places) ou producteur (bonus) de la civilisation qui cède
+    ville_id: int                           # ville du cédant : les items partent de l'inventaire de son réseau
     acheteur_id: int                        # civilisation reliée par une liaison commerciale
+    acheteur_ville_id: int | None = None    # ville de l'acheteur où ils arrivent (par défaut : au bout de la liaison)
+    item: str                               # item brut, fini ou complexe
     nombre: int = 1
     fin_rp: str                             # date RP de fin, « 0012-03-01 » (comprise)
-
-class CessionCible(BaseModel):
-    batiment_id: int
-    nombre: int
-
-class CessionUsage(BaseModel):
-    cibles: list[CessionCible]              # bâtiments de l'acheteur qui se servent de la cession
 
 class OccupationCreate(BaseModel):
     guerre_id: int
@@ -123,12 +115,19 @@ class TypeBatiment(BaseModel):
     produit: list[str] = []                 # source
     places: int | None = None               # source : vide = taux général
     accepte: list[str] = []                 # bâtiment à bonus
-    sources_max: int | None = None          # bâtiment à bonus : vide = taux général
-    item: str | None = None                 # bâtiment à bonus, ou spécial sans source
+    production_max: int | None = None       # bâtiment à bonus : vide = taux général
+    item: str | None = None                 # bâtiment à bonus (item fini ou complexe), ou spécial sans source
     effet: str | None = None
 
 class Reglages(BaseModel):
     valeurs: dict[str, int]
+
+class ItemComplexe(BaseModel):
+    item: str | None = None                 # identifiant, à la création seulement
+    label: str
+    recette: dict[str, int]                 # { item fini: nombre } pris pour en produire un
+    donne_a: list[str]                      # types de bâtiments qui le reçoivent
+    unite: str                              # UC, UM ou UR
 
 @router.get("/admin/catalogue")
 def read_catalogue_admin(current_user: CurrentAdmin, db: Session = Depends(get_db)):
@@ -151,6 +150,18 @@ def delete_type_batiment(Type: str, current_user: CurrentAdmin, db: Session = De
 def restore_type_batiment(Type: str, current_user: CurrentAdmin, db: Session = Depends(get_db)):
     return _json(admin.retablir_type(db, current_user, Type))
 
+@router.post("/admin/items")
+def create_item_complexe(body: ItemComplexe, current_user: CurrentAdmin, db: Session = Depends(get_db)):
+    return _json(admin.enregistrer_item(db, current_user, body.item, body.model_dump(), creation=True))
+
+@router.put("/admin/items/{Item}")
+def update_item_complexe(Item: str, body: ItemComplexe, current_user: CurrentAdmin, db: Session = Depends(get_db)):
+    return _json(admin.enregistrer_item(db, current_user, Item, body.model_dump(), creation=False))
+
+@router.delete("/admin/items/{Item}")
+def delete_item_complexe(Item: str, current_user: CurrentAdmin, db: Session = Depends(get_db)):
+    return _json(admin.supprimer_item(db, current_user, Item))
+
 @router.put("/admin/reglages")
 def update_reglages(body: Reglages, current_user: CurrentAdmin, db: Session = Depends(get_db)):
     return _json(admin.modifier_reglages(db, current_user, body.valeurs))
@@ -163,12 +174,13 @@ def read_armees(db: Session = Depends(get_db)):
 @router.get("/ville/{VilleID}")
 def read_score_ville(VilleID: int, viewer: Viewer, db: Session = Depends(get_db)):
     # { ville, peut_modifier, details, score: { UC, UM, UM_retenues, UR, UR_total, religions }, groupe, batiments,
-    #   autres_batiments et inventaire (détails seulement) }
+    #   connexions ; inventaire du réseau et alertes (détails seulement) }
     return _json(service.score_ville(db, viewer, VilleID))
 
 @router.get("/civilisation/{CivilisationID}")
 def read_score_civilisation(CivilisationID: int, viewer: Viewer, db: Session = Depends(get_db)):
-    # { civilisation, peut_modifier, details, total, villes: [{ id, title, UC, UM, UM_retenues, UR_total, batiments }], groupes }
+    # { civilisation, peut_modifier, details, total, villes: [{ id, title, UC, UM, UM_retenues, UR_total, batiments }], groupes ;
+    #   inventaire (un par réseau) et alertes (détails seulement) }
     return _json(service.score_civilisation(db, viewer, CivilisationID))
 
 @router.post("/batiments")
@@ -184,13 +196,15 @@ def update_batiment(BatimentID: int, body: BatimentUpdate, current_user: Current
 def delete_batiment(BatimentID: int, current_user: CurrentUser, db: Session = Depends(get_db)):
     return _json(service.supprimer_batiment(db, current_user, BatimentID))
 
-@router.put("/batiments/{BatimentID}/sources")
-def update_sources(BatimentID: int, body: SourcesUpdate, current_user: CurrentUser, db: Session = Depends(get_db)):
-    return _json(service.definir_sources(db, current_user, BatimentID, body.sources))
+@router.put("/batiments/{BatimentID}/production")
+def update_production(BatimentID: int, body: ProductionUpdate, current_user: CurrentUser, db: Session = Depends(get_db)):
+    # Refusé s'il manque des items bruts dans l'inventaire
+    return _json(service.definir_production(db, current_user, BatimentID, body.model_dump(exclude_none=True)))
 
-@router.put("/batiments/{BatimentID}/items")
-def update_items(BatimentID: int, body: ItemsUpdate, current_user: CurrentUser, db: Session = Depends(get_db)):
-    return _json(service.definir_items(db, current_user, BatimentID, [r.model_dump() for r in body.receveurs]))
+@router.put("/batiments/{BatimentID}/receptions")
+def update_receptions(BatimentID: int, body: ReceptionsUpdate, current_user: CurrentUser, db: Session = Depends(get_db)):
+    # Refusé s'il manque ces items dans l'inventaire
+    return _json(service.definir_receptions(db, current_user, BatimentID, body.items))
 
 
 @router.get("/connexions/destinations/{VilleID}")
@@ -229,18 +243,14 @@ def action_connexion(ConnexionID: int, Action: str, current_user: CurrentUser, d
 
 @router.get("/civilisation/{CivilisationID}/commerce")
 def read_commerce(CivilisationID: int, current_user: CurrentUser, db: Session = Depends(get_db)):
-    # { civilisation, peut_modifier, date_rp_du_jour, partenaires, offres, donnees, recues, closes, candidats } (membres)
+    # { civilisation, peut_modifier, date_rp_du_jour, partenaires (avec leurs villes), offres (items libres par réseau),
+    #   donnees, recues, closes } (membres)
     return _json(service.commerce_civilisation(db, current_user, CivilisationID))
 
 @router.post("/cessions")
 def create_cession(body: CessionCreate, current_user: CurrentUser, db: Session = Depends(get_db)):
     # Renvoie le commerce de la civilisation qui cède
     return _json(service.creer_cession(db, current_user, body.model_dump()))
-
-@router.put("/cessions/{CessionID}/usage")
-def update_cession_usage(CessionID: int, body: CessionUsage, current_user: CurrentUser, db: Session = Depends(get_db)):
-    # Renvoie le commerce de la civilisation acheteuse
-    return _json(service.utiliser_cession(db, current_user, CessionID, [c.model_dump() for c in body.cibles]))
 
 @router.post("/cessions/{CessionID}/annuler")
 def cancel_cession(CessionID: int, current_user: CurrentUser, depuis: int | None = None, db: Session = Depends(get_db)):

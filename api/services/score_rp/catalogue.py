@@ -105,6 +105,7 @@ ITEMS_FINIS = {
 # d'équilibrage ou de la page admin (lot 7) : la table est vide pour l'instant.
 #   "festin": {"label": "Festin", "recette": {"pain": 1, "viande": 1}, "donne_a": LOGEMENTS, "unite": "UC"}
 ITEMS_COMPLEXES: dict[str, dict] = {}
+ITEMS_COMPLEXES_BASE = dict(ITEMS_COMPLEXES)
 
 # Espèces d'un pâturage et items bruts qu'elles produisent
 ESPECES = {
@@ -285,8 +286,6 @@ def production_max(type_: str) -> int:
         return 0
     return info.get("production_max") or info.get("sources_max") or PRODUCTION_MAX
 
-sources_max = production_max  # ancien nom, lu par l'ancien calcul (ancien_calcul.py) jusqu'au lot 4
-
 def item_fini(type_: str) -> str | None:
     # Item produit par un bâtiment à bonus ou un spécial sans source (fini ou complexe)
     return (BATIMENTS.get(type_) or {}).get("item")
@@ -348,12 +347,32 @@ def types_requis() -> set[str]:
     """Types que le code ou les items finis nomment : ils ne se suppriment pas."""
     return TYPES_REQUIS | receveurs() | {"maison", "immeuble"}
 
-def appliquer_reglages(lignes, reglages) -> None:
-    """Bâtiments ajoutés, modifiés ou retirés (lignes de scorecataloguebatiments : type, definition JSON, supprime) et
-    taux (scorereglages : cle, valeur) appliqués aux valeurs de base. Les monuments retenus sont ajoutés ensuite
-    (enregistrer_monuments). Un nouveau dictionnaire remplace l'ancien d'un coup, comme pour les monuments."""
+def lire_item_complexe(definition) -> dict | None:
+    """Définition d'un item complexe rangée en JSON (scorecatalogueitems), ou None si elle est incomplète."""
+    if not isinstance(definition, dict) or not definition.get("label") or definition.get("unite") not in UNITES:
+        return None
+    recette = definition.get("recette")
+    if not isinstance(recette, dict) or not recette:
+        return None
+    return {"label": definition["label"], "recette": {k: int(v) for k, v in recette.items()},
+            "donne_a": tuple(definition.get("donne_a") or ()), "unite": definition["unite"]}
+
+def appliquer_reglages(lignes, reglages, items=()) -> None:
+    """Bâtiments ajoutés, modifiés ou retirés (lignes de scorecataloguebatiments : type, definition JSON, supprime),
+    taux (scorereglages : cle, valeur) et items complexes (scorecatalogueitems : item, definition JSON) appliqués aux
+    valeurs de base. Les monuments retenus sont ajoutés ensuite (enregistrer_monuments). Un nouveau dictionnaire
+    remplace l'ancien d'un coup, comme pour les monuments."""
     import json
-    global BATIMENTS
+    global BATIMENTS, ITEMS_COMPLEXES
+    complexes = dict(ITEMS_COMPLEXES_BASE)
+    for ligne in items:
+        try:
+            definition = lire_item_complexe(json.loads(ligne.definition or "{}"))
+        except (TypeError, ValueError):
+            definition = None
+        if definition:
+            complexes[ligne.item] = definition
+    ITEMS_COMPLEXES = complexes
     batiments = dict(BATIMENTS_BASE)
     for ligne in lignes:
         if ligne.supprime:
@@ -411,7 +430,6 @@ def catalogue_public() -> dict:
             "propose": bool(info.get("propose")),
             "places": (info.get("places") or PLACES_PAR_SOURCE) if info["categorie"] == "source" else None,  # pâturage : une espèce
             "production_max": production_max(cle) or None,
-            "sources_max": production_max(cle) or None,  # ancien nom, lu par le site jusqu'au lot 5
         })
     return {
         "categories": CATEGORIES,
@@ -437,9 +455,6 @@ def catalogue_public() -> dict:
             "emplacements_par_batiment": EMPLACEMENTS_PAR_BATIMENT,
             "alerte_jours_rp": ALERTE_JOURS_RP,
             "alerte_entrepot_jours_rp": ALERTE_ENTREPOT_JOURS_RP,
-            # Anciens noms, lus par le site jusqu'au lot 5
-            "items_bruts_max_par_bonus": PRODUCTION_MAX,
-            "items_finis_max_par_batiment": EMPLACEMENTS_PAR_BATIMENT,
             "animaux_min": ANIMAUX_MIN,
             "plafond_soldats": PLAFOND_SOLDATS,
             "distance_sans_cartographe": DISTANCE_SANS_CARTOGRAPHE,

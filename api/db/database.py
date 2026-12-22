@@ -222,6 +222,41 @@ def passer_au_systeme_de_production():
     if supprimes or renommes:
         print(f"Migration terminée : {supprimes or 'rien'} supprimé(s), {renommes} jardin(s) renommé(s).")
 
+def supprimer_anciennes_liaisons():
+    """
+    Système de production, lot 4 (22 décembre 2026) : plus rien ne lit les anciennes liaisons. Les tables
+    scorealimentations et scoreitems disparaissent, et les cessions perdent leur colonne batiment_id (une cession porte
+    sur des items de l'inventaire) ; les cessions de l'ancien modèle, sans item, sont supprimées. Sauvegarde de la base
+    avant. Regarde ce qui reste à faire plutôt que la note de migrationsfaites : une reconstruction de table qui a
+    échoué (index d'une reconstruction d'avant, corrigé dans _rebuild_table) est reprise au démarrage suivant.
+    """
+    from sqlalchemy import inspect, text
+    from . import models
+
+    nom = "suppression_liaisons"
+    inspecteur = inspect(engine)
+    tables = set(inspecteur.get_table_names())
+    anciennes = [t for t in ("scoreitems", "scorealimentations") if t in tables]
+    colonnes = {c["name"]: c for c in inspecteur.get_columns("scorecessions")} if "scorecessions" in tables else {}
+    if "migrationsfaites" not in tables or not (anciennes or "batiment_id" in colonnes):
+        return
+    print("Migration : suppression des anciennes liaisons du score RP (tables et colonne des cessions)...")
+    if backup_database("suppression des anciennes liaisons") is None:
+        print("Migration annulée : sans sauvegarde, les anciennes tables sont gardées (elles ne sont plus lues).")
+        return
+    with engine.begin() as connection:
+        for table in anciennes:
+            connection.execute(text(f'DROP TABLE "{table}"'))
+        if colonnes:
+            condition = "item IS NULL" if "item" in colonnes else "1 = 1"
+            connection.execute(text(f"DELETE FROM scorecessions WHERE {condition}"))
+    if "batiment_id" in colonnes and _rebuild_table(models.ScoreCessions, colonnes, "colonne batiment_id retirée") is False:
+        return  # reprise au prochain démarrage
+    if not migration_faite(nom):
+        with engine.begin() as connection:
+            noter_migration(connection, nom)
+    print("Migration terminée : anciennes liaisons supprimées.")
+
 # Un tetra d'avant la frappe valait un diamant ; un diamant se frappe en 8 tetras de 8 petits tetras
 PETITS_TETRAS_PAR_ANCIEN_TETRA = 8 * 8
 
@@ -271,10 +306,18 @@ def _rebuild_table(model_class, existing_columns, details: str):
     try:
         with engine.begin() as connection:
             connection.execute(text(f'DROP TABLE IF EXISTS "{temp_name}"'))
+            # Index laissés sous le nom de la copie par une reconstruction d'avant : ils bloqueraient celle-ci
+            for (index,) in connection.execute(text("SELECT name FROM sqlite_master WHERE type = 'index' AND name LIKE :motif"),
+                                               {"motif": f"ix_{temp_name}_%"}).all():
+                connection.execute(text(f'DROP INDEX "{index}"'))
             model_class.__table__.to_metadata(registre, name=temp_name).create(connection)
             connection.execute(text(f'INSERT INTO "{temp_name}" ({quoted}) SELECT {quoted} FROM "{table_name}"'))
             connection.execute(text(f'DROP TABLE "{table_name}"'))
             connection.execute(text(f'ALTER TABLE "{temp_name}" RENAME TO "{table_name}"'))
+            # Les index de la copie gardent son nom après le renommage : ils reprennent celui du modèle
+            for index in model_class.__table__.indexes:
+                connection.execute(text(f'DROP INDEX IF EXISTS "{index.name.replace(table_name, temp_name, 1)}"'))
+                index.create(connection)
     except Exception as error:
         print(f"{colors.BColors.RED}  ✗ Table '{table_name}' non corrigée ({details}) : {error}{colors.BColors.END}")
         print(f"{colors.BColors.YELLOW}    La table est inchangée et ses données intactes. Correction à faire à la main.{colors.BColors.END}")

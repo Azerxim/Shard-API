@@ -126,22 +126,33 @@ class ScoreRpApiTest(BaseApi):
         self.assertEqual(r.status_code, 200)
         self.assertEqual(r.json()["batiments"][0]["nom"], "Caserne")
 
-    def test_meme_source_plusieurs_fois(self):
+    def test_production_d_un_batiment_a_bonus(self):
         mine, _ = self.declarer("mine", "Mine")
         forge, _ = self.declarer("forge", "Forge")
         client = self.en("chef")
-        r = client.put(f"/api/score-rp/batiments/{forge}/sources", json={"sources": [mine, mine]})
+        r = client.put(f"/api/score-rp/batiments/{forge}/production", json={"quantite": 3})
         self.assertEqual(r.status_code, 200, r.text)
-        par_id = {b["id"]: b for b in r.json()["batiments"]}
-        self.assertEqual(par_id[forge]["sources"], [mine, mine])
-        self.assertEqual(par_id[mine]["places_libres"], 1)
-        # Une place de moins : il en reste une
-        r = client.put(f"/api/score-rp/batiments/{forge}/sources", json={"sources": [mine]})
-        self.assertEqual(next(b for b in r.json()["batiments"] if b["id"] == forge)["sources"], [mine])
-        # Pas plus que les places de la source
+        donnees = r.json()
+        infos = next(b for b in donnees["batiments"] if b["id"] == forge)
+        self.assertEqual((infos["item"], infos["quantite"], infos["produits"], infos["statut"]), ("armes", 3, 3, "servie"))
+        self.assertEqual(infos["entrees"], {"minerai": 1})
+        inventaire = {i["item"]: i for i in donnees["inventaire"]["items"]}
+        self.assertEqual((inventaire["minerai"]["produit"], inventaire["minerai"]["pris"], inventaire["minerai"]["libre"]), (3, 3, 0))
+        self.assertEqual((inventaire["armes"]["produit"], inventaire["armes"]["libre"]), (3, 3))
+        # Plus que ce qu'il y a dans l'inventaire : refusé, avec ce qui manque
+        r = client.put(f"/api/score-rp/batiments/{forge}/production", json={"quantite": 4})
+        self.assertEqual(r.status_code, 400)
+        self.assertIn("il manque 1 × Minerai", r.json()["detail"])
+        # Plus que le maximum du type
+        self.assertEqual(client.put(f"/api/score-rp/batiments/{forge}/production", json={"quantite": 5}).status_code, 400)
+        # Une deuxième forge ne trouve plus de minerai libre
         autre, _ = self.declarer("forge", "Forge 2")
-        client.put(f"/api/score-rp/batiments/{forge}/sources", json={"sources": [mine, mine]})
-        self.assertEqual(client.put(f"/api/score-rp/batiments/{autre}/sources", json={"sources": [mine, mine]}).status_code, 400)
+        self.assertEqual(client.put(f"/api/score-rp/batiments/{autre}/production", json={"quantite": 1}).status_code, 400)
+        # Ni une mine ni une caserne ne déclarent de production
+        self.assertEqual(client.put(f"/api/score-rp/batiments/{mine}/production", json={"quantite": 1}).status_code, 400)
+        r = client.put(f"/api/score-rp/batiments/{forge}/production", json={"quantite": 0})
+        self.assertEqual(r.status_code, 200, r.text)
+        self.assertEqual(next(b for b in r.json()["batiments"] if b["id"] == forge)["quantite"], 0)
 
     def test_limite_refusee(self):
         self.declarer("forteresse", "Fort 1")
@@ -151,54 +162,66 @@ class ScoreRpApiTest(BaseApi):
 
     def test_chaine_complete(self):
         mine1, _ = self.declarer("mine", "Mine 1")
-        mine2, _ = self.declarer("mine", "Mine 2")
+        self.declarer("mine", "Mine 2")
         forge, _ = self.declarer("forge", "Forge")
         caserne, _ = self.declarer("caserne", "Caserne")
         client = self.en("chef")
-        r = client.put(f"/api/score-rp/batiments/{forge}/sources", json={"sources": [mine1, mine2]})
-        self.assertEqual(r.status_code, 200, r.text)
-        r = client.put(f"/api/score-rp/batiments/{forge}/items", json={"receveurs": [{"receveur_id": caserne, "nombre": 2}]})
+        self.assertEqual(client.put(f"/api/score-rp/batiments/{forge}/production", json={"quantite": 4}).status_code, 200)
+        r = client.put(f"/api/score-rp/batiments/{caserne}/receptions", json={"items": ["armes", "armes"]})
         self.assertEqual(r.status_code, 200, r.text)
         donnees = r.json()
-        self.assertEqual(donnees["score"]["UM"], 7)
-        forge_infos = next(b for b in donnees["batiments"] if b["id"] == forge)
-        self.assertEqual(forge_infos["sources"], [mine1, mine2])
-        self.assertEqual(forge_infos["items"], [{"receveur_id": caserne, "nombre": 2, "points": 2}])
-        # Trop d'items pour la production : refusé
-        r = client.put(f"/api/score-rp/batiments/{forge}/items", json={"receveurs": [{"receveur_id": caserne, "nombre": 3}]})
-        self.assertEqual(r.status_code, 400)
-        # Une source retirée : le dernier item donné part avec elle
-        r = client.put(f"/api/score-rp/batiments/{forge}/sources", json={"sources": [mine1]})
+        self.assertEqual(donnees["score"]["UM"], 5 + 2 * catalogue.POINTS_PAR_ITEM)
+        caserne_infos = next(b for b in donnees["batiments"] if b["id"] == caserne)
+        self.assertEqual(caserne_infos["items_recus"], 2)
+        self.assertEqual([(x["item"], x["statut"], x["points"]) for x in caserne_infos["receptions"]],
+                         [("armes", "servie", 1), ("armes", "servie", 1)])
+        self.assertEqual(donnees["alertes"], [])
+        # Plus d'emplacements que le bâtiment n'en a, ou un item qui ne lui va pas : refusé
+        self.assertEqual(client.put(f"/api/score-rp/batiments/{caserne}/receptions", json={"items": ["armes"] * 3}).status_code, 400)
+        self.assertEqual(client.put(f"/api/score-rp/batiments/{caserne}/receptions", json={"items": ["cuir"]}).status_code, 400)
+        # La forge produit moins : la dernière arme reçue passe en manque (pas de refus), et le site le signale
+        r = client.put(f"/api/score-rp/batiments/{forge}/production", json={"quantite": 1})
         self.assertEqual(r.status_code, 200, r.text)
         self.assertEqual(r.json()["score"]["UM"], 6)
-        # La dernière mine supprimée : plus aucun item
+        self.assertEqual([(a["genre"], a["batiment_id"], a["statut"]) for a in r.json()["alertes"]], [("reception", caserne, "manque")])
+        # Une mine supprimée : la forge ne trouve plus que 3 minerais, elle en fait toujours 1
+        self.assertEqual(client.put(f"/api/score-rp/batiments/{forge}/production", json={"quantite": 4}).status_code, 200)
         r = client.delete(f"/api/score-rp/batiments/{mine1}")
         self.assertEqual(r.status_code, 200, r.text)
-        self.assertEqual(r.json()["score"]["UM"], 5)
+        forge_infos = next(b for b in r.json()["batiments"] if b["id"] == forge)
+        self.assertEqual((forge_infos["produits"], forge_infos["statut"]), (3, "partielle"))
+        self.assertEqual(r.json()["score"]["UM"], 7)
 
-    def test_sources_d_une_autre_civilisation_refusees(self):
+    def test_inventaire_d_une_autre_civilisation_inaccessible(self):
         forge, _ = self.declarer("forge")
         r = self.en("modo").post("/api/score-rp/batiments", json={"ville_id": self.ids["etrangere"], "type": "mine", "nom": "Mine étrangère"})
-        mine = r.json()["batiments"][0]["id"]
-        r = self.en("chef").put(f"/api/score-rp/batiments/{forge}/sources", json={"sources": [mine]})
+        self.assertEqual(r.status_code, 200, r.text)
+        r = self.en("chef").put(f"/api/score-rp/batiments/{forge}/production", json={"quantite": 1})
         self.assertEqual(r.status_code, 400)
+        self.assertIn("il manque", r.json()["detail"])
 
     def test_paturage_qui_perd_des_animaux(self):
         paturage, _ = self.declarer("paturage", "Pré", animaux={"moutons": 6, "vaches": 4})
-        tisserand, _ = self.declarer("tisserand", "Tisserand")
         tannerie, _ = self.declarer("tannerie", "Tannerie")
         maison, _ = self.declarer("maison", "Maison")
         client = self.en("chef")
-        self.assertEqual(client.put(f"/api/score-rp/batiments/{tisserand}/sources", json={"sources": [paturage]}).status_code, 200)
-        self.assertEqual(client.put(f"/api/score-rp/batiments/{tannerie}/sources", json={"sources": [paturage]}).status_code, 200)
-        r = client.put(f"/api/score-rp/batiments/{tannerie}/items", json={"receveurs": [{"receveur_id": maison, "nombre": 1}]})
+        r = client.put(f"/api/score-rp/batiments/{paturage}/production", json={"repartition": {"peaux": 1, "laine": 1}})
+        self.assertEqual(r.status_code, 200, r.text)
+        self.assertEqual(next(b for b in r.json()["batiments"] if b["id"] == paturage)["repartition"], {"peaux": 1, "laine": 1})
+        self.assertEqual(client.put(f"/api/score-rp/batiments/{paturage}/production", json={"repartition": {"peaux": 3}}).status_code, 400)
+        self.assertEqual(client.put(f"/api/score-rp/batiments/{paturage}/production", json={"repartition": {"minerai": 1}}).status_code, 400)
+        self.assertEqual(client.put(f"/api/score-rp/batiments/{tannerie}/production", json={"quantite": 1}).status_code, 200)
+        r = client.put(f"/api/score-rp/batiments/{maison}/receptions", json={"items": ["cuir"]})
+        self.assertEqual(r.status_code, 200, r.text)
         self.assertEqual(r.json()["score"]["UC"], 6)
-        # Plus de vaches : la tannerie perd sa source, et la maison son cuir
+        # Plus de vaches : plus de peaux, la tannerie ne produit plus et la maison perd son cuir (en manque, pas refusé)
         r = client.put(f"/api/score-rp/batiments/{paturage}", json={"animaux": {"moutons": 6}})
         self.assertEqual(r.status_code, 200, r.text)
         self.assertEqual(r.json()["score"]["UC"], 5)
-        tannerie_infos = next(b for b in r.json()["batiments"] if b["id"] == tannerie)
-        self.assertEqual(tannerie_infos["sources"], [])
+        infos = {b["id"]: b for b in r.json()["batiments"]}
+        self.assertEqual(infos[paturage]["repartition"], {"laine": 1})   # la part des peaux est retirée
+        self.assertEqual(infos[tannerie]["statut"], "manque")
+        self.assertEqual(infos[maison]["receptions"][0]["statut"], "manque")
 
     def test_type_non_modifiable(self):
         # Le type n'est pas un champ modifiable : il est ignoré
@@ -427,7 +450,7 @@ class ConnexionsApiTest(BaseApi):
 
 
 class CommerceApiTest(ConnexionsApiTest):
-    """Lot 7 : cessions de places de source et de bonus entre deux civilisations reliées par une route commerciale."""
+    """Cessions d'items de l'inventaire entre deux civilisations reliées par une liaison commerciale."""
 
     def setUp(self):
         super().setUp()
@@ -446,108 +469,115 @@ class CommerceApiTest(ConnexionsApiTest):
         self.assertEqual(r.status_code, 200, r.text)
         return next(b for b in r.json()["batiments"] if b["nom"] == nom)["id"]
 
-    def ceder(self, batiment, nombre=1, qui="chef", fin=None):
-        return self.en(qui).post("/api/score-rp/cessions", json={"batiment_id": batiment, "acheteur_id": self.ids["autre"],
-                                                                 "nombre": nombre, "fin_rp": fin or self.fin})
+    def ceder(self, item, nombre=1, qui="chef", fin=None):
+        return self.en(qui).post("/api/score-rp/cessions", json={"ville_id": self.ids["ville"], "acheteur_id": self.ids["autre"],
+                                                                 "item": item, "nombre": nombre, "fin_rp": fin or self.fin})
 
-    def test_place_de_source_cedee_puis_utilisee(self):
+    def commerce(self, qui, civ):
+        return self.en(qui).get(f"/api/score-rp/civilisation/{self.ids[civ]}/commerce").json()
+
+    def libres(self, commerce, item):
+        return [i["libre"] for o in commerce["offres"] for i in o["items"] if i["item"] == item]
+
+    def test_items_cedes_puis_utilises(self):
         self.route_commerciale()
         mine, _ = self.declarer("mine", "Mine du Val")
-        r = self.ceder(mine, 2)
+        self.assertEqual(self.libres(self.commerce("chef", "civ"), "minerai"), [3])
+        r = self.ceder("minerai", 2)
         self.assertEqual(r.status_code, 200, r.text)
         commerce = r.json()
         self.assertEqual(commerce["partenaires"][0]["vers"], "ouverte")
-        self.assertEqual([(c["nombre"], c["nature"]) for c in commerce["donnees"]], [(2, "place")])
-        self.assertEqual([o["nombre"] for o in commerce["offres"] if o["id"] == mine], [1])   # 1 place encore libre
+        self.assertEqual(commerce["partenaires"][0]["villes"][0], {"id": self.ids["etrangere"], "title": "Nuit", "reliee": True})
+        self.assertEqual([(c["nombre"], c["item"], c["servies"]) for c in commerce["donnees"]], [(2, "minerai", 2)])
+        self.assertEqual(self.libres(commerce, "minerai"), [1])
         with Session(self.engine) as db:
             notes = db.exec(select(models.Notifications).where(models.Notifications.user_id == self.ids["user_voisin"],
                                                                models.Notifications.type == "commerce")).all()
             self.assertEqual(len(notes), 1)
 
+        # Les minerais arrivent dans l'inventaire de Nuit : sa forge s'en sert
         forge = self.declarer_chez_voisin("forge", "Forge de Nuit")
         caserne = self.declarer_chez_voisin("caserne", "Caserne de Nuit")
-        cession = self.en("voisin").get(f"/api/score-rp/civilisation/{self.ids['autre']}/commerce").json()["recues"][0]
-        self.assertIn(forge, [c["id"] for c in self.en("voisin").get(f"/api/score-rp/civilisation/{self.ids['autre']}/commerce").json()["candidats"]])
-        r = self.en("voisin").put(f"/api/score-rp/cessions/{cession['id']}/usage", json={"cibles": [{"batiment_id": forge, "nombre": 2}]})
-        self.assertEqual(r.status_code, 200, r.text)   # deux places de la même source sur un même bâtiment à bonus
-        self.assertEqual(r.json()["recues"][0]["servies"], 2)
-        r = self.en("voisin").put(f"/api/score-rp/cessions/{cession['id']}/usage", json={"cibles": [{"batiment_id": forge, "nombre": 1}]})
+        r = self.en("voisin").put(f"/api/score-rp/batiments/{forge}/production", json={"quantite": 2})
         self.assertEqual(r.status_code, 200, r.text)
-        self.assertEqual(r.json()["recues"][0]["servies"], 1)
-        r = self.en("voisin").put(f"/api/score-rp/batiments/{forge}/items", json={"receveurs": [{"receveur_id": caserne, "nombre": 1}]})
+        inventaire = {i["item"]: i for i in r.json()["inventaire"]["items"]}
+        self.assertEqual((inventaire["minerai"]["achete"], inventaire["minerai"]["pris"]), (2, 2))
+        self.assertEqual(self.en("voisin").put(f"/api/score-rp/batiments/{forge}/production", json={"quantite": 3}).status_code, 400)
+        r = self.en("voisin").put(f"/api/score-rp/batiments/{caserne}/receptions", json={"items": ["armes"]})
         self.assertEqual(r.status_code, 200, r.text)
-        nuit = {b["id"]: b for b in r.json()["batiments"]}
-        self.assertEqual(nuit[forge]["sources_achetees"], 1)
-        self.assertEqual(nuit[forge]["sources"], [])
+        self.assertEqual(r.json()["score"]["UM"], 5 + catalogue.POINTS_PAR_ITEM)
+        recue = self.commerce("voisin", "autre")["recues"][0]
 
-        # Le cédant ne supprime pas la mine, ne renonce pas à sa place ; l'acheteur, si
+        # Le cédant ne supprime pas la mine (la cession manquerait) et ne renonce pas ; l'acheteur, si
         r = self.en("chef").delete(f"/api/score-rp/batiments/{mine}")
         self.assertEqual(r.status_code, 400)
-        self.assertIn("cédé", r.json()["detail"])
-        self.assertEqual(self.en("chef").post(f"/api/score-rp/cessions/{cession['id']}/annuler").status_code, 403)
-        r = self.en("voisin").post(f"/api/score-rp/cessions/{cession['id']}/annuler")
+        self.assertIn("il manque 2 × Minerai", r.json()["detail"])
+        self.assertEqual(self.en("chef").post(f"/api/score-rp/cessions/{recue['id']}/annuler").status_code, 403)
+        r = self.en("voisin").post(f"/api/score-rp/cessions/{recue['id']}/annuler")
         self.assertEqual(r.status_code, 200, r.text)
         self.assertEqual(r.json()["recues"], [])
         self.assertEqual(r.json()["closes"][0]["status"], "annulee")
         nuit = {b["id"]: b for b in self.en("voisin").get(f"/api/score-rp/ville/{self.ids['etrangere']}").json()["batiments"]}
-        self.assertEqual(nuit[forge]["sources_achetees"], 0)
-        self.assertEqual(nuit[forge]["items"], [])   # la forge ne produit plus : son item est retiré
+        self.assertEqual((nuit[forge]["produits"], nuit[forge]["statut"]), (0, "manque"))   # plus de minerai : elle ne produit plus
+        self.assertEqual(nuit[caserne]["points"]["UM"], 5)
+        self.assertEqual(self.libres(self.commerce("chef", "civ"), "minerai"), [3])
 
-    def test_bonus_cede(self):
+    def test_item_fini_cede(self):
         self.route_commerciale()
-        mine, _ = self.declarer("mine", "Mine")
+        self.declarer("mine", "Mine")
         forge, _ = self.declarer("forge", "Forge")
-        self.en("chef").put(f"/api/score-rp/batiments/{forge}/sources", json={"sources": [mine]})
-        self.assertEqual(self.ceder(forge).status_code, 200)
+        self.assertEqual(self.en("chef").put(f"/api/score-rp/batiments/{forge}/production", json={"quantite": 1}).status_code, 200)
+        self.assertEqual(self.ceder("armes").status_code, 200)
         caserne = self.declarer_chez_voisin("caserne", "Caserne")
-        avant = next(b for b in self.en("voisin").get(f"/api/score-rp/ville/{self.ids['etrangere']}").json()["batiments"] if b["id"] == caserne)
-        cession = self.en("voisin").get(f"/api/score-rp/civilisation/{self.ids['autre']}/commerce").json()["recues"][0]
-        r = self.en("voisin").put(f"/api/score-rp/cessions/{cession['id']}/usage", json={"cibles": [{"batiment_id": caserne, "nombre": 1}]})
+        r = self.en("voisin").put(f"/api/score-rp/batiments/{caserne}/receptions", json={"items": ["armes"]})
         self.assertEqual(r.status_code, 200, r.text)
-        apres = next(b for b in self.en("voisin").get(f"/api/score-rp/ville/{self.ids['etrangere']}").json()["batiments"] if b["id"] == caserne)
-        self.assertEqual(apres["points"]["UM"], avant["points"].get("UM", 0) + catalogue.POINTS_PAR_ITEM)
-        self.assertEqual(apres["items_achetes"], 1)
-        # La forge ne peut plus perdre sa mine : elle ne produirait plus ce qu'elle a cédé
-        r = self.en("chef").put(f"/api/score-rp/batiments/{forge}/sources", json={"sources": []})
+        self.assertEqual(next(b for b in r.json()["batiments"] if b["id"] == caserne)["points"]["UM"], 5 + catalogue.POINTS_PAR_ITEM)
+        # La forge ne peut plus arrêter : elle ne produirait plus ce qu'elle a cédé
+        r = self.en("chef").put(f"/api/score-rp/batiments/{forge}/production", json={"quantite": 0})
         self.assertEqual(r.status_code, 400)
+        self.assertIn("il manque 1 × Armes", r.json()["detail"])
 
     def test_sans_caravanier(self):
         self.route_commerciale(caravanier=False)
-        mine, _ = self.declarer("mine", "Mine")
-        r = self.ceder(mine)
+        self.declarer("mine", "Mine")
+        r = self.ceder("minerai")
         self.assertEqual(r.status_code, 400)
         self.assertIn("liaison commerciale", r.json()["detail"])
 
-    def test_pas_plus_que_les_places_libres(self):
+    def test_pas_plus_que_l_inventaire(self):
         self.route_commerciale()
-        mine, _ = self.declarer("mine", "Mine")
+        self.declarer("mine", "Mine")
         forge, _ = self.declarer("forge", "Forge")
-        self.en("chef").put(f"/api/score-rp/batiments/{forge}/sources", json={"sources": [mine]})
-        r = self.ceder(mine, 3)
+        self.en("chef").put(f"/api/score-rp/batiments/{forge}/production", json={"quantite": 1})
+        r = self.ceder("minerai", 3)
         self.assertEqual(r.status_code, 400)
-        self.assertIn("2 places libres", r.json()["detail"])
-        self.assertEqual(self.ceder(mine, 2, qui="membre").status_code, 403)
-        self.assertEqual(self.ceder(mine, 2, fin="0001-01-01").status_code, 400)   # date passée
+        self.assertIn("Il manque 1 × Minerai", r.json()["detail"])
+        self.assertEqual(self.ceder("minerai", 2, qui="membre").status_code, 403)
+        self.assertEqual(self.ceder("minerai", 2, fin="0001-01-01").status_code, 400)   # date passée
+        self.assertEqual(self.ceder("inconnu").status_code, 400)
+        self.assertEqual(self.ceder("minerai", 0).status_code, 400)
+        self.assertEqual(self.ceder("minerai", 2).status_code, 200)
 
     def test_cession_echue(self):
         import datetime as dt
         self.route_commerciale()
-        mine, _ = self.declarer("mine", "Mine")
-        self.assertEqual(self.ceder(mine).status_code, 200)
+        self.declarer("mine", "Mine")
+        self.assertEqual(self.ceder("minerai").status_code, 200)
         forge = self.declarer_chez_voisin("forge", "Forge de Nuit")
-        cession = self.en("voisin").get(f"/api/score-rp/civilisation/{self.ids['autre']}/commerce").json()["recues"][0]
-        self.en("voisin").put(f"/api/score-rp/cessions/{cession['id']}/usage", json={"cibles": [{"batiment_id": forge, "nombre": 1}]})
+        self.assertEqual(self.en("voisin").put(f"/api/score-rp/batiments/{forge}/production", json={"quantite": 1}).status_code, 200)
+        cession = self.commerce("voisin", "autre")["recues"][0]
         with Session(self.engine) as db:
             c = db.get(models.ScoreCessions, cession["id"])
             c.fin_at = dt.datetime.now() - dt.timedelta(minutes=1)
             db.add(c)
             db.commit()
-        commerce = self.en("chef").get(f"/api/score-rp/civilisation/{self.ids['civ']}/commerce").json()
+        commerce = self.commerce("chef", "civ")
         self.assertEqual(commerce["donnees"], [])
         self.assertEqual(commerce["closes"][0]["status"], "terminee")
-        self.assertEqual([o["nombre"] for o in commerce["offres"] if o["id"] == mine], [3])
+        self.assertEqual(self.libres(commerce, "minerai"), [3])
+        nuit = {b["id"]: b for b in self.en("voisin").get(f"/api/score-rp/ville/{self.ids['etrangere']}").json()["batiments"]}
+        self.assertEqual(nuit[forge]["statut"], "manque")
         with Session(self.engine) as db:
-            self.assertEqual(db.exec(select(models.ScoreAlimentations)).all(), [])
             notes = db.exec(select(models.Notifications).where(models.Notifications.title == "Cession terminée")).all()
             self.assertEqual({n.user_id for n in notes}, {self.ids["user_chef"], self.ids["user_voisin"]})
 
@@ -720,41 +750,51 @@ class MonumentsApiTest(BaseApi):
 
 
 class EntrepotApiTest(ConnexionsApiTest):
-    """Lot 9 : une connexion coupée garde ses items quelques jours RP si la ville qui les reçoit a un entrepôt."""
+    """Une connexion coupée laisse passer les items en alerte quelques jours RP (plus longtemps si la ville qui les reçoit
+    a un entrepôt), puis ce qui passait par elle est suspendu."""
 
-    def test_entrepot_garde_les_items(self):
+    def test_alerte_puis_suspension(self):
         import datetime as dt
-        mine, _ = self.declarer("mine", "Mine")
+        self.declarer("mine", "Mine")
         forge, _ = self.declarer("forge", "Forge")
         caserne, _ = self.declarer("caserne", "Caserne", ville=self.ids["privee"])
         self.declarer("entrepot", "Grenier", ville=self.ids["privee"])
         c = self.connexion(self.relier("privee"), "privee")
-        self.assertEqual(self.en("chef").put(f"/api/score-rp/batiments/{forge}/sources", json={"sources": [mine]}).status_code, 200)
-        r = self.en("chef").put(f"/api/score-rp/batiments/{forge}/items", json={"receveurs": [{"receveur_id": caserne, "nombre": 1}]})
+        self.assertEqual(self.en("chef").put(f"/api/score-rp/batiments/{forge}/production", json={"quantite": 1}).status_code, 200)
+        r = self.en("chef").put(f"/api/score-rp/batiments/{caserne}/receptions", json={"items": ["armes"]})
         self.assertEqual(r.status_code, 200, r.text)
 
-        def um_caserne():
+        def caserne_infos():
             val = self.en("chef").get(f"/api/score-rp/ville/{self.ids['privee']}").json()
             return next(b for b in val["batiments"] if b["id"] == caserne), val
 
-        avant, _ = um_caserne()
+        avant, _ = caserne_infos()
+        self.assertEqual(avant["receptions"][0]["statut"], "servie")
         r = self.en("chef").post(f"/api/score-rp/connexions/{c['id']}/couper")
         self.assertEqual(r.status_code, 200, r.text)
-        b, val = um_caserne()
+        b, val = caserne_infos()
         self.assertEqual(b["points"]["UM"], avant["points"]["UM"])
-        self.assertEqual(b["items_gardes"], 1)
-        self.assertIsNotNone(next(x for x in val["connexions"] if x["id"] == c["id"])["garde_jusqu_a"])
+        self.assertEqual(b["receptions"][0]["statut"], "alerte")
+        self.assertEqual([(a["batiment_id"], a["statut"]) for a in val["alertes"]], [(caserne, "alerte")])
+        connexion = next(x for x in val["connexions"] if x["id"] == c["id"])
+        self.assertIsNotNone(connexion["alerte_jusqu_a"])
+        self.assertGreater(connexion["alerte_entrepot_jusqu_a"], connexion["alerte_jusqu_a"])
+        # Une nouvelle déclaration qui passerait par la connexion coupée est refusée
+        r = self.en("chef").put(f"/api/score-rp/batiments/{caserne}/receptions", json={"items": ["armes", "armes"]})
+        self.assertEqual(r.status_code, 400)
         # Passé le délai, l'item ne passe plus
         with Session(self.engine) as db:
             ligne = db.get(models.ScoreConnexions, c["id"])
             ligne.coupe_at = dt.datetime.now() - dt.timedelta(days=30)
             db.add(ligne)
             db.commit()
-        b, _ = um_caserne()
+        b, _ = caserne_infos()
         self.assertEqual(b["points"]["UM"], avant["points"]["UM"] - catalogue.POINTS_PAR_ITEM)
-        self.assertEqual(b["items_gardes"], 0)
-        # Rouverte : la garde s'efface
+        self.assertEqual(b["receptions"][0]["statut"], "suspendue")
+        # Rouverte : l'item repasse
         self.en("chef").post(f"/api/score-rp/connexions/{c['id']}/rouvrir")
         with Session(self.engine) as db:
             self.assertIsNone(db.get(models.ScoreConnexions, c["id"]).coupe_at)
+        b, _ = caserne_infos()
+        self.assertEqual(b["receptions"][0]["statut"], "servie")
 

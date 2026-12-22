@@ -3,8 +3,9 @@ Occupations du score RP pendant une guerre (lot 8 de PLAN_SCORE_RP.md, « Gestio
 
 - Une civilisation engagée dans une guerre en cours (l'« occupant ») déclare l'occupation d'un bâtiment ou d'une
   connexion d'une civilisation engagée dans le camp d'en face (le « propriétaire »). Rien à valider : elle compte
-  aussitôt. Un bâtiment occupé ne rapporte plus que 50 % de ses points, ses items ne valent que +1 ; une connexion
-  occupée ne partage plus que 50 % des points et ses items ne valent que +1 (calcul.py).
+  aussitôt. Un bâtiment occupé ne rapporte plus que 50 % de ses points, et les items qu'il produit la moitié des
+  leurs ; une connexion occupée ne partage plus que 50 % des points et coupe l'inventaire en deux, comme une coupure
+  (alerte, puis suspension : calcul.py).
 - Un bâtiment à l'intérieur des remparts ne s'occupe pas tant que les remparts de sa ville tiennent (aucun rempart de
   la ville occupé). Une connexion doit être ouverte, et ne pas relier l'occupant lui-même.
 - Le propriétaire **reprend** la cible (reprise en RP) : l'occupation tombe aussitôt. L'occupant peut **contester**
