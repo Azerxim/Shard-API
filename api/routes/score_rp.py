@@ -8,17 +8,18 @@ from sqlmodel import Session
 from ..db import schemas
 from ..db.database import get_db
 from ..services import crud
-from ..services.score_rp import catalogue, monuments, occupations, service
+from ..services.score_rp import admin, catalogue, monuments, occupations, service
 
 # Score RP (SCORE_RP.md) : catalogue des règles, scores des villes et des civilisations, déclaration des bâtiments
 # (services/score_rp/service.py), des connexions (lot 6), du commerce (lot 7) et des occupations (lot 8). Les modifications renvoient le score de la ville recalculé.
-def _monuments_a_jour(db: Session = Depends(get_db)):
-    # Les monuments retenus (table scoremonuments) s'ajoutent au catalogue avant chaque requête
-    service.rafraichir_monuments(db)
+def _catalogue_a_jour(db: Session = Depends(get_db)):
+    # Les réglages des administrateurs et les monuments retenus s'appliquent au catalogue avant chaque requête
+    service.rafraichir_catalogue(db)
 
-router = APIRouter(prefix="/api/score-rp", tags=["Score RP"], dependencies=[Depends(_monuments_a_jour)])
+router = APIRouter(prefix="/api/score-rp", tags=["Score RP"], dependencies=[Depends(_catalogue_a_jour)])
 
 CurrentUser = Annotated[schemas.Users, Depends(crud.secu_get_current_active_user)]
+CurrentAdmin = Annotated[schemas.Users, Depends(crud.secu_get_current_active_admin)]
 Viewer = Annotated[schemas.Users | None, Depends(crud.secu_get_current_user_optional)]
 
 def _json(content):
@@ -28,7 +29,7 @@ def _json(content):
 class BatimentCreate(BaseModel):
     ville_id: int
     type: str
-    nom: str
+    nom: str | None = None                  # facultatif : vide, le libellé du type
     religion_id: int | None = None          # bâtiment religieux
     animaux: dict[str, int] | None = None   # pâturage : { "moutons": 6 }
     interieur_remparts: bool | None = None
@@ -40,7 +41,7 @@ class BatimentUpdate(BaseModel):
     interieur_remparts: bool | None = None
 
 class SourcesUpdate(BaseModel):
-    sources: list[int]                      # identifiants des sources, 3 au plus
+    sources: list[int]                      # identifiants des sources, 4 au plus par défaut
 
 class RepartitionEntree(BaseModel):
     receveur_id: int
@@ -110,6 +111,49 @@ class ConnexionUpdate(BaseModel):
 def read_catalogue():
     # { categories, batiments, items_bruts, items_finis, especes, connexions, constantes }
     return _json(catalogue.catalogue_public())
+
+# --- Administration du catalogue (score_rp/admin.py) : administrateurs seulement ---
+
+class TypeBatiment(BaseModel):
+    type: str | None = None                 # identifiant, à la création seulement
+    label: str
+    categorie: str | None = None            # fixée à la création
+    points: dict[str, int | None] = {}
+    limite: str | None = None
+    produit: list[str] = []                 # source
+    places: int | None = None               # source : vide = taux général
+    accepte: list[str] = []                 # bâtiment à bonus
+    sources_max: int | None = None          # bâtiment à bonus : vide = taux général
+    item: str | None = None                 # bâtiment à bonus, ou spécial sans source
+    effet: str | None = None
+
+class Reglages(BaseModel):
+    valeurs: dict[str, int]
+
+@router.get("/admin/catalogue")
+def read_catalogue_admin(current_user: CurrentAdmin, db: Session = Depends(get_db)):
+    # { batiments, retires, reglages, categories, categories_creables, items_bruts, items_finis, unites, taux_max }
+    return _json(admin.catalogue_admin(db))
+
+@router.post("/admin/batiments")
+def create_type_batiment(body: TypeBatiment, current_user: CurrentAdmin, db: Session = Depends(get_db)):
+    return _json(admin.creer_type(db, current_user, body.model_dump()))
+
+@router.put("/admin/batiments/{Type}")
+def update_type_batiment(Type: str, body: TypeBatiment, current_user: CurrentAdmin, db: Session = Depends(get_db)):
+    return _json(admin.modifier_type(db, current_user, Type, body.model_dump()))
+
+@router.delete("/admin/batiments/{Type}")
+def delete_type_batiment(Type: str, current_user: CurrentAdmin, db: Session = Depends(get_db)):
+    return _json(admin.supprimer_type(db, current_user, Type))
+
+@router.post("/admin/batiments/{Type}/retablir")
+def restore_type_batiment(Type: str, current_user: CurrentAdmin, db: Session = Depends(get_db)):
+    return _json(admin.retablir_type(db, current_user, Type))
+
+@router.put("/admin/reglages")
+def update_reglages(body: Reglages, current_user: CurrentAdmin, db: Session = Depends(get_db)):
+    return _json(admin.modifier_reglages(db, current_user, body.valeurs))
 
 @router.get("/armees")
 def read_armees(db: Session = Depends(get_db)):

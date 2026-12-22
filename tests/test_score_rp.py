@@ -157,22 +157,26 @@ class ChainesTest(unittest.TestCase):
         self.assertEqual(codes(r), ["source_pleine"])
         self.assertEqual(r["batiments"][champ]["places_libres"], 0)
 
-    def test_une_source_un_item_par_bonus(self):
+    def test_une_source_plusieurs_fois_le_meme_bonus(self):
         m = Monde()
         champ = m.bat(1, "champ")
         boulangerie = m.bat(1, "boulangerie")
-        m.alim(champ, boulangerie, "ble")
-        m.alim(champ, boulangerie, "ble")
-        self.assertEqual(codes(m.calcul()), ["source_deja_branchee"])
+        for _ in range(3):
+            m.alim(champ, boulangerie, "ble")
+        r = m.calcul()
+        self.assertEqual(codes(r), [])
+        self.assertEqual(r["batiments"][boulangerie]["items_produits"], 3)
+        self.assertEqual(r["batiments"][champ]["places_libres"], 0)
 
-    def test_bonus_trois_sources(self):
+    def test_bonus_sources_max(self):
+        self.assertEqual(cat.ITEMS_BRUTS_MAX_PAR_BONUS, 4)
         m = Monde()
         forge = m.bat(1, "forge")
-        for _ in range(4):
+        for _ in range(5):
             m.alim(m.bat(1, "mine"), forge, "minerai")
         r = m.calcul()
         self.assertEqual(codes(r), ["bonus_plein"])
-        self.assertEqual(r["batiments"][forge]["items_produits"], 3)
+        self.assertEqual(r["batiments"][forge]["items_produits"], 4)
 
     def test_receveur_trois_items(self):
         m = Monde()

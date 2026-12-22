@@ -109,12 +109,39 @@ class ScoreRpApiTest(BaseApi):
         self.assertEqual(client.post("/api/score-rp/batiments", json={**base, "type": "temple"}).status_code, 400)
         self.assertEqual(client.post("/api/score-rp/batiments", json={**base, "type": "paturage", "animaux": {"vaches": 3}}).status_code, 400)
         self.assertEqual(client.post("/api/score-rp/batiments", json={**base, "type": "inconnu"}).status_code, 400)
-        self.assertEqual(client.post("/api/score-rp/batiments", json={**base, "type": "caserne", "nom": "  "}).status_code, 400)
         r = client.post("/api/score-rp/batiments", json={**base, "type": "immeuble", "religion_id": self.ids["religion"]})
         self.assertEqual(r.status_code, 200)
         immeuble = r.json()["batiments"][0]
         self.assertEqual(immeuble["label"], "Immeuble")
         self.assertIsNone(immeuble["religion"])  # champ sans objet pour un logement : ignoré
+
+    def test_nom_facultatif(self):
+        client = self.en("chef")
+        for nom in ("  ", None):
+            r = client.post("/api/score-rp/batiments", json={"ville_id": self.ids["ville"], "type": "caserne", "nom": nom})
+            self.assertEqual(r.status_code, 200)
+        self.assertEqual([b["nom"] for b in r.json()["batiments"]], ["Caserne", "Caserne"])  # le libellé du type
+        caserne = r.json()["batiments"][0]["id"]
+        r = client.put(f"/api/score-rp/batiments/{caserne}", json={"nom": ""})
+        self.assertEqual(r.status_code, 200)
+        self.assertEqual(r.json()["batiments"][0]["nom"], "Caserne")
+
+    def test_meme_source_plusieurs_fois(self):
+        mine, _ = self.declarer("mine", "Mine")
+        forge, _ = self.declarer("forge", "Forge")
+        client = self.en("chef")
+        r = client.put(f"/api/score-rp/batiments/{forge}/sources", json={"sources": [mine, mine]})
+        self.assertEqual(r.status_code, 200, r.text)
+        par_id = {b["id"]: b for b in r.json()["batiments"]}
+        self.assertEqual(par_id[forge]["sources"], [mine, mine])
+        self.assertEqual(par_id[mine]["places_libres"], 1)
+        # Une place de moins : il en reste une
+        r = client.put(f"/api/score-rp/batiments/{forge}/sources", json={"sources": [mine]})
+        self.assertEqual(next(b for b in r.json()["batiments"] if b["id"] == forge)["sources"], [mine])
+        # Pas plus que les places de la source
+        autre, _ = self.declarer("forge", "Forge 2")
+        client.put(f"/api/score-rp/batiments/{forge}/sources", json={"sources": [mine, mine]})
+        self.assertEqual(client.put(f"/api/score-rp/batiments/{autre}/sources", json={"sources": [mine, mine]}).status_code, 400)
 
     def test_limite_refusee(self):
         self.declarer("forteresse", "Fort 1")
@@ -442,7 +469,8 @@ class CommerceApiTest(ConnexionsApiTest):
         cession = self.en("voisin").get(f"/api/score-rp/civilisation/{self.ids['autre']}/commerce").json()["recues"][0]
         self.assertIn(forge, [c["id"] for c in self.en("voisin").get(f"/api/score-rp/civilisation/{self.ids['autre']}/commerce").json()["candidats"]])
         r = self.en("voisin").put(f"/api/score-rp/cessions/{cession['id']}/usage", json={"cibles": [{"batiment_id": forge, "nombre": 2}]})
-        self.assertEqual(r.status_code, 400)   # une source, un item par bâtiment à bonus
+        self.assertEqual(r.status_code, 200, r.text)   # deux places de la même source sur un même bâtiment à bonus
+        self.assertEqual(r.json()["recues"][0]["servies"], 2)
         r = self.en("voisin").put(f"/api/score-rp/cessions/{cession['id']}/usage", json={"cibles": [{"batiment_id": forge, "nombre": 1}]})
         self.assertEqual(r.status_code, 200, r.text)
         self.assertEqual(r.json()["recues"][0]["servies"], 1)

@@ -1050,6 +1050,22 @@ class ScoreMonuments(SQLModel, table=True):
     moderator_id: int | None = Field(default=None, foreign_key="users.id")
     decided_at: dt.datetime | None = Field(default=None)
 
+class ScoreCatalogueBatiments(SQLModel, table=True):
+    # Type de bâtiment ajouté, modifié ou retiré par un administrateur, par rapport au catalogue du code
+    # (score_rp/catalogue.py, appliqué avant chaque requête ; score_rp/admin.py)
+    type: str = Field(primary_key=True)                  # clé du type : « forge », ou nouvelle (« moulin »)
+    definition: str = Field(default="{}")                # JSON : label, categorie, points, limite, produit, accepte, item…
+    supprime: bool = Field(default=False)                # type du code retiré du catalogue
+    updated_by: int | None = Field(default=None, foreign_key="users.id")
+    updated_at: dt.datetime = Field(default_factory=dt.datetime.now)
+
+class ScoreReglages(SQLModel, table=True):
+    # Taux du score RP modifié par un administrateur (catalogue.REGLAGES : places d'une source, sources d'un bonus…)
+    cle: str = Field(primary_key=True)
+    valeur: int
+    updated_by: int | None = Field(default=None, foreign_key="users.id")
+    updated_at: dt.datetime = Field(default_factory=dt.datetime.now)
+
 class ScoreCessions(SQLModel, table=True):
     # Place de source (item brut) ou bonus inutilisé (item fini) cédé à une civilisation reliée, pour une durée RP (lot 7)
     id: int | None = Field(default=None, primary_key=True)

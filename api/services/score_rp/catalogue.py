@@ -4,6 +4,11 @@ Catalogue du score RP : les règles de SCORE_RP.md (racine de Shard-2) sous form
 Seule source de vérité des règles : le calcul (score_rp/calcul.py), l'API et le site (GET /api/score-rp/catalogue,
 formulaires et Codex) le lisent ; rien n'est recopié ailleurs. Tenir ce fichier et SCORE_RP.md identiques.
 
+Ce fichier donne les valeurs de base. Les administrateurs les ajustent depuis le site (page « Bâtiments du score RP »,
+score_rp/admin.py) : bâtiments ajoutés, modifiés ou retirés (table scorecataloguebatiments) et taux (table
+scorereglages). Ces réglages sont relus avant chaque requête et appliqués ici (appliquer_reglages) : BATIMENTS et les
+taux ci-dessous sont alors remplacés d'un coup, le code de base restant dans BATIMENTS_BASE et REGLAGES_BASE.
+
 Catégories de bâtiments :
 - source : produit des items bruts (3 places, une par item) pour les bâtiments à bonus ;
 - civil, militaire, religieux : rapportent des UC, UM ou UR, et reçoivent les items finis ;
@@ -21,7 +26,7 @@ PART_OCCUPEE = 0.5                  # part des points qu'un bâtiment occupé ra
 PART_PARTAGEE_OCCUPEE = 0.5         # part des points partagés à travers une connexion occupée
 PLACES_PAR_SOURCE = 3               # items bruts d'une source
 PLACES_PATURAGE_MIXTE = 2           # items bruts d'un pâturage de plusieurs espèces
-ITEMS_BRUTS_MAX_PAR_BONUS = 3       # sources d'un bâtiment à bonus
+ITEMS_BRUTS_MAX_PAR_BONUS = 4       # sources d'un bâtiment à bonus
 ITEMS_FINIS_MAX_PAR_BATIMENT = 3    # items finis reçus par un bâtiment
 ITEMS_PAR_PRODUCTEUR_SANS_SOURCE = 1
 ANIMAUX_MIN = 4                     # une espèce d'un pâturage compte à partir de 4 animaux
@@ -100,7 +105,8 @@ ESPECES = {
 # Clés d'un type :
 #   label, categorie, points {UC, UM, UR} (base), limite ("ville", "civilisation" ou "port" : un par port de la ville),
 #   produit (source : items bruts ; pâturage : selon ses espèces), accepte (bonus : items bruts), item (bonus ou spécial
-#   sans source : item fini produit), champs (religion, animaux), effet (texte des effets sans calcul)
+#   sans source : item fini produit), champs (religion, animaux), effet (texte des effets sans calcul),
+#   places (source : places propres, sinon PLACES_PAR_SOURCE), sources_max (bonus : propre, sinon ITEMS_BRUTS_MAX_PAR_BONUS)
 
 BATIMENTS = {
     # --- Sources ---
@@ -183,6 +189,25 @@ BATIMENTS = {
              "effet": "Permet le commerce maritime et la connexion avec un autre port."},
 }
 
+# Valeurs du code, avant les réglages des administrateurs
+BATIMENTS_BASE = dict(BATIMENTS)
+
+# Taux modifiables par les administrateurs : nom de la constante, libellé, bornes
+TAUX_MAX = 10                       # places d'une source, sources d'un bâtiment à bonus : garde-fou de saisie
+REGLAGES = {
+    "places_par_source": {"constante": "PLACES_PAR_SOURCE", "label": "Places d'une source", "min": 1, "max": TAUX_MAX,
+                          "aide": "Bâtiments à bonus qu'une source peut alimenter (une place chacun)."},
+    "places_paturage_mixte": {"constante": "PLACES_PATURAGE_MIXTE", "label": "Places d'un pâturage de plusieurs espèces", "min": 1, "max": TAUX_MAX,
+                              "aide": "Un pâturage d'une seule espèce a les places d'une source."},
+    "items_bruts_max_par_bonus": {"constante": "ITEMS_BRUTS_MAX_PAR_BONUS", "label": "Sources d'un bâtiment à bonus", "min": 1, "max": TAUX_MAX,
+                                  "aide": "Items bruts qu'un bâtiment à bonus reçoit au plus (un item fini chacun)."},
+}
+REGLAGES_BASE = {cle: globals()[info["constante"]] for cle, info in REGLAGES.items()}
+
+# Types que le code nomme (calcul, connexions, occupations, capitale, pâturage) ou que des items finis renforcent :
+# modifiables, mais pas supprimables
+TYPES_REQUIS = {"paturage", "port", "phare", "entrepot", "cartographe", "relais", "remparts", "hotel_de_ville", "maison_conseil"}
+
 # Routes et liaisons maritimes (table scoreconnexions)
 CONNEXIONS = {
     "route": {"label": "Route", "effet": f"Connecte deux villes ; {DISTANCE_SANS_CARTOGRAPHE} blocs sans cartographe."},
@@ -212,14 +237,23 @@ def items_bruts_produits(type_: str, animaux: dict | None = None) -> tuple[str, 
     return tuple((BATIMENTS.get(type_) or {}).get("produit") or ())
 
 def places_source(type_: str, animaux: dict | None = None) -> int:
-    if (BATIMENTS.get(type_) or {}).get("categorie") != "source":
+    info = BATIMENTS.get(type_) or {}
+    if info.get("categorie") != "source":
         return 0
+    places = info.get("places") or PLACES_PAR_SOURCE
     if type_ == "paturage":
         especes = especes_valides(animaux)
         if not especes:
             return 0
-        return PLACES_PAR_SOURCE if len(especes) == 1 else PLACES_PATURAGE_MIXTE
-    return PLACES_PAR_SOURCE
+        return places if len(especes) == 1 else min(places, PLACES_PATURAGE_MIXTE)
+    return places
+
+def sources_max(type_: str) -> int:
+    """Sources (items bruts) qu'un bâtiment à bonus reçoit au plus : la sienne, sinon le taux général."""
+    info = BATIMENTS.get(type_) or {}
+    if info.get("categorie") != "bonus":
+        return 0
+    return info.get("sources_max") or ITEMS_BRUTS_MAX_PAR_BONUS
 
 def item_fini(type_: str) -> str | None:
     return (BATIMENTS.get(type_) or {}).get("item")
@@ -248,6 +282,36 @@ def lire_points(texte) -> dict:
     except (TypeError, ValueError):
         return {}
     return valeur if isinstance(valeur, dict) else {}
+
+def types_requis() -> set[str]:
+    """Types que le code ou les items finis nomment : ils ne se suppriment pas."""
+    return TYPES_REQUIS | receveurs() | {"maison", "immeuble"}
+
+def appliquer_reglages(lignes, reglages) -> None:
+    """Bâtiments ajoutés, modifiés ou retirés (lignes de scorecataloguebatiments : type, definition JSON, supprime) et
+    taux (scorereglages : cle, valeur) appliqués aux valeurs de base. Les monuments retenus sont ajoutés ensuite
+    (enregistrer_monuments). Un nouveau dictionnaire remplace l'ancien d'un coup, comme pour les monuments."""
+    import json
+    global BATIMENTS
+    batiments = dict(BATIMENTS_BASE)
+    for ligne in lignes:
+        if ligne.supprime:
+            batiments.pop(ligne.type, None)
+            continue
+        try:
+            definition = json.loads(ligne.definition or "{}")
+        except (TypeError, ValueError):
+            continue
+        if isinstance(definition, dict) and definition.get("label") and definition.get("categorie") in CATEGORIES:
+            batiments[ligne.type] = {cle: tuple(v) if isinstance(v, list) else v for cle, v in definition.items()}
+    valeurs = dict(REGLAGES_BASE)
+    for reglage in reglages:
+        if reglage.cle in REGLAGES:
+            valeurs[reglage.cle] = reglage.valeur
+    for cle, valeur in valeurs.items():
+        globals()[REGLAGES[cle]["constante"]] = valeur
+    monuments = {cle: info for cle, info in BATIMENTS.items() if cle.startswith(PREFIXE_MONUMENT)}
+    BATIMENTS = {**batiments, **monuments}
 
 def enregistrer_monuments(monuments) -> None:
     """Monuments proposés par les joueurs et retenus par les modérateurs RP (table scoremonuments) : ils s'ajoutent à
@@ -283,6 +347,8 @@ def catalogue_public() -> dict:
             "champs": list(info.get("champs") or ()),
             "effet": info.get("effet"),
             "propose": bool(info.get("propose")),
+            "places": (info.get("places") or PLACES_PAR_SOURCE) if info["categorie"] == "source" else None,  # pâturage : une espèce
+            "sources_max": sources_max(cle) or None,
         })
     return {
         "categories": CATEGORIES,

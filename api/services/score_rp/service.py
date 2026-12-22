@@ -101,8 +101,10 @@ def connexion_gardee(c: models.ScoreConnexions) -> bool:
     fin = fin_garde(c)
     return fin is not None and dt.datetime.now() < fin
 
-def rafraichir_monuments(db: Session) -> None:
-    """Relit les monuments retenus (score_rp/monuments.py) dans le catalogue, avant un calcul ou une lecture."""
+def rafraichir_catalogue(db: Session) -> None:
+    """Relit dans le catalogue, avant un calcul ou une lecture, les réglages des administrateurs (bâtiments et taux,
+    score_rp/admin.py) puis les monuments retenus (score_rp/monuments.py)."""
+    cat.appliquer_reglages(db.exec(select(models.ScoreCatalogueBatiments)).all(), db.exec(select(models.ScoreReglages)).all())
     M = models.ScoreMonuments
     cat.enregistrer_monuments(db.exec(select(M).where(M.status == "retenu").order_by(M.id)).all())
 
@@ -110,7 +112,7 @@ def charger(db: Session, civilisationID: int, avec=()):
     """(etat, villes, batiments) d'une civilisation (et des civilisations `avec`, pour vérifier une connexion entre
     elles, et de celles qui lui sont liées par des cessions en cours, de proche en proche) : l'état pour le calcul, et
     les lignes de la base par identifiant. `villes` contient donc aussi celles des autres civilisations chargées."""
-    rafraichir_monuments(db)
+    rafraichir_catalogue(db)
     civilisations = list(dict.fromkeys([civilisationID, *[c for c in avec if c]]))
     cessions = {}
     a_voir = list(civilisations)
@@ -341,10 +343,11 @@ def score_civilisation(db: Session, user, civilisationID: int) -> dict:
 #endregion
 #region Déclaration
 
-def _nom(valeur) -> str:
+def _nom(valeur, type_: str) -> str:
+    """Nom facultatif : laissé vide, le bâtiment prend le libellé de son type (« Forge », « Immeuble »…)."""
     nom = (valeur or "").strip() if isinstance(valeur, str) else ""
     if not nom:
-        raise HTTPException(status_code=400, detail="Le nom du bâtiment est obligatoire")
+        return (cat.batiment(type_) or {}).get("label", type_)
     if len(nom) > NOM_MAX:
         raise HTTPException(status_code=400, detail=f"Le nom du bâtiment ne doit pas dépasser {NOM_MAX} caractères")
     return nom
@@ -509,7 +512,7 @@ def creer_batiment(db: Session, user, body: dict) -> dict:
     if not cat.batiment(type_):
         raise HTTPException(status_code=400, detail="Choisissez un type de bâtiment de la liste")
     batiment = models.ScoreBatiments(
-        ville_id=ville.id, type=type_, nom=_nom(body.get("nom")), **_champs(db, type_, body),
+        ville_id=ville.id, type=type_, nom=_nom(body.get("nom"), type_), **_champs(db, type_, body),
         interieur_remparts=bool(body.get("interieur_remparts")) if body.get("interieur_remparts") is not None else None,
         created_by=user.id,
     )
@@ -532,7 +535,7 @@ def modifier_batiment(db: Session, user, batimentID: int, body: dict) -> dict:
     avant_texte, avant_nom = description(db, batiment), batiment.nom
     actuels = {"religion_id": batiment.religion_id, "animaux": lire_animaux(batiment.animaux)}
     valeurs = _champs(db, batiment.type, {**actuels, **{k: v for k, v in body.items() if k in actuels}})
-    nom = _nom(body["nom"]) if "nom" in body else batiment.nom
+    nom = _nom(body["nom"], batiment.type) if "nom" in body else batiment.nom
 
     def modifier():
         batiment.nom = nom
@@ -595,24 +598,24 @@ def definir_sources(db: Session, user, bonusID: int, sources: list[int]) -> dict
         raise HTTPException(status_code=400, detail="Seul un bâtiment à bonus est alimenté par des sources")
     if not isinstance(sources, list) or any(not isinstance(s, int) for s in sources):
         raise HTTPException(status_code=400, detail="Liste de sources invalide")
-    if len(set(sources)) != len(sources):
-        raise HTTPException(status_code=400, detail="Une source donne au plus un item au même bâtiment à bonus")
-    if len(sources) > cat.ITEMS_BRUTS_MAX_PAR_BONUS:
-        raise HTTPException(status_code=400, detail=f"Un bâtiment à bonus reçoit au plus {cat.ITEMS_BRUTS_MAX_PAR_BONUS} sources")
-    _batiments_de_la_civilisation(db, sources, ville.civilisation_id, "Une source")
+    if len(sources) > cat.sources_max(bonus.type):
+        raise HTTPException(status_code=400, detail=f"{cat.batiment(bonus.type)['label']} reçoit au plus {cat.sources_max(bonus.type)} sources")
+    _batiments_de_la_civilisation(db, set(sources), ville.civilisation_id, "Une source")
     item = cat.batiment(bonus.type)["accepte"][0]
     anciennes = [a for a in _alimentations_de(db, "bonus_id", bonus.id) if a.cession_id is None]
     avant = _noms(db, [a.source_id for a in anciennes])
-    gardees = {a.source_id for a in anciennes}
 
     def remplacer():
-        # Les sources déjà branchées gardent leur place (et leur ancienneté) ; les autres sont ajoutées à la suite
+        # Une même source peut revenir plusieurs fois (une place chacune). Les places déjà branchées gardent leur
+        # ancienneté ; celles en trop sont retirées, les nouvelles ajoutées à la suite.
+        restantes = list(sources)
         for alimentation in anciennes:
-            if alimentation.source_id not in sources:
+            if alimentation.source_id in restantes:
+                restantes.remove(alimentation.source_id)
+            else:
                 db.delete(alimentation)
-        for sourceID in sources:
-            if sourceID not in gardees:
-                db.add(models.ScoreAlimentations(source_id=sourceID, bonus_id=bonus.id, item=item))
+        for sourceID in restantes:
+            db.add(models.ScoreAlimentations(source_id=sourceID, bonus_id=bonus.id, item=item))
         db.flush()
         _elaguer_items(db, bonus)
 
@@ -1133,7 +1136,7 @@ def creer_cession(db: Session, user, body: dict) -> dict:
     acheteur = crud.get_civilisation_by_id(db, body.get("acheteur_id") or 0)
     if not acheteur or acheteur.id == cedantID:
         raise HTTPException(status_code=400, detail="Choisissez une autre civilisation, reliée à la vôtre")
-    nombre = _entier(body, "nombre", 1, cat.PLACES_PAR_SOURCE, "Nombre de places ou de bonus invalide")
+    nombre = _entier(body, "nombre", 1, cat.TAUX_MAX, "Nombre de places ou de bonus invalide")  # puis comparé à ce qui est libre
     fin_rp, fin_at = _date_fin(body.get("fin_rp"))
     resultat = calculer(charger(db, cedantID, (acheteur.id,))[0])
     if (cedantID, acheteur.id) not in resultat["commerce"]:
@@ -1200,8 +1203,6 @@ def utiliser_cession(db: Session, user, cessionID: int, cibles: list[dict]) -> d
     cibles_db = {b.id: b for b in _batiments_de_la_civilisation(db, set(voulus), cession.acheteur_id, "Un bâtiment qui s'en sert")}
     items = {}
     if nature == "place":
-        if len(set(voulus)) != len(voulus):
-            raise HTTPException(status_code=400, detail="Une source donne au plus un item au même bâtiment à bonus")
         produits = cat.items_bruts_produits(source.type, lire_animaux(source.animaux))
         for cibleID, cible in cibles_db.items():
             communs = [i for i in produits if i in ((cat.batiment(cible.type) or {}).get("accepte") or ())]

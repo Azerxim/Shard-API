@@ -357,7 +357,6 @@ def calculer(etat: Etat) -> dict:
 
     # --- 2. Alimentations ---
     places_prises: dict[int, int] = {}          # source -> places cédées puis alimentations déclarées valides
-    paires: set[tuple] = set()                  # (source, bonus)
     bruts_recus: dict[int, int] = {}            # bonus -> alimentations déclarées valides
     qualites: dict[int, list[bool]] = {}        # producteur -> items qu'il peut produire (True : dégradé)
     places_cedees: dict[int, int] = {}
@@ -395,11 +394,8 @@ def calculer(etat: Etat) -> dict:
         elif places_prises.get(source.id, 0) >= cat.places_source(source.type, source.animaux):
             anomalie("source_pleine", "Toutes les places de la source sont prises.", alimentation_id=a.id)
             continue
-        if (source.id, bonus.id) in paires:
-            anomalie("source_deja_branchee", "Une source donne au plus un item au même bâtiment à bonus.", alimentation_id=a.id)
-            continue
-        if bruts_recus.get(bonus.id, 0) >= cat.ITEMS_BRUTS_MAX_PAR_BONUS:
-            anomalie("bonus_plein", f"Un bâtiment à bonus reçoit au plus {cat.ITEMS_BRUTS_MAX_PAR_BONUS} items bruts.", alimentation_id=a.id)
+        if bruts_recus.get(bonus.id, 0) >= cat.sources_max(bonus.type):
+            anomalie("bonus_plein", f"{cat.batiment(bonus.type)['label']} reçoit au plus {cat.sources_max(bonus.type)} items bruts.", alimentation_id=a.id)
             continue
         if cession is not None:
             servies[cession.id] = servies.get(cession.id, 0) + 1
@@ -407,7 +403,6 @@ def calculer(etat: Etat) -> dict:
         else:
             places_prises[source.id] = places_prises.get(source.id, 0) + 1
             lien = relation(composante, ensemble, source.ville_id, bonus.ville_id)
-        paires.add((source.id, bonus.id))
         bruts_recus[bonus.id] = bruts_recus.get(bonus.id, 0) + 1
         if lien is None:
             continue  # villes non reliées : la place reste prise, rien ne passe

@@ -817,6 +817,17 @@ ville supprimée est simplement détachée.
 | PUT / DELETE | `/connexions/{ID}` | Dirigeants des deux côtés, modérateurs RP | Modifie (ni type ni villes) ou supprime ; `?depuis=` : ville dont renvoyer le score |
 | POST | `/connexions/{ID}/accepter\|refuser` | Dirigeants de l'autre civilisation | Réponse à une proposition |
 | POST | `/connexions/{ID}/couper\|rouvrir` | Un des deux côtés ; seul celui qui a coupé rouvre | |
+| GET | `/admin/catalogue` | Admins | Catalogue pour la page « Bâtiments du score RP » : bâtiments (origine, modifié, déclarés, requis), bâtiments retirés, taux |
+| POST | `/admin/batiments` | Admins | Ajoute un type `{ type, label, categorie, points?, limite?, produit?, places?, accepte?, sources_max?, item?, effet? }` |
+| PUT / DELETE | `/admin/batiments/{Type}` | Admins | Modifie (pas la catégorie) ou supprime (refusé si déclaré dans une ville ou nécessaire aux règles) |
+| POST | `/admin/batiments/{Type}/retablir` | Admins | Rend à un bâtiment du code sa valeur d'origine (ou le remet au catalogue) |
+| PUT | `/admin/reglages` | Admins | `{ valeurs: { places_par_source?, places_paturage_mixte?, items_bruts_max_par_bonus? } }` |
+
+Catalogue administré : `score_rp/catalogue.py` donne les valeurs de base ; les tables `scorecataloguebatiments`
+(bâtiments ajoutés, modifiés ou retirés) et `scorereglages` (taux) les ajustent, relues avant chaque requête
+(`service.rafraichir_catalogue`, avec les monuments retenus). Une source ou un bâtiment à bonus peut avoir son propre
+taux (`places`, `sources_max`), sinon le taux général. Baisser un taux ne supprime rien : ce qui dépasse devient une
+anomalie du calcul.
 
 Connexions (lot 6) : entre deux villes d'une même civilisation, une connexion ouverte et valide additionne leurs
 points ; entre deux civilisations, elle sert au commerce. Règles vérifiées aux deux bouts : cartographe au-delà de 500

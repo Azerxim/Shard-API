@@ -30,7 +30,7 @@ EN_ATTENTE_MAX = 3
 STATUTS = {"proposee": "en attente", "retenu": "retenu", "refuse": "refusé"}
 
 
-rafraichir = service.rafraichir_monuments
+rafraichir = service.rafraichir_catalogue
 
 
 #region Lecture

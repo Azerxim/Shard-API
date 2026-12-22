@@ -65,7 +65,7 @@ def _monuments(db: Session, civilisations: dict):
     from . import temporalite
     from .score_rp import catalogue as cat
     from .score_rp import service as score_rp
-    score_rp.rafraichir_monuments(db)
+    score_rp.rafraichir_catalogue(db)
     types = [cle for cle, info in cat.BATIMENTS.items() if info["categorie"] == "monument"]
     villes = {v.id: v for v in db.exec(select(models.Villes)).all()}
     entrees = []
