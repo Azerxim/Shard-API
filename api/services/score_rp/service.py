@@ -95,7 +95,7 @@ def fin_garde(c: models.ScoreConnexions) -> dt.datetime | None:
     """Jusqu'à quand un entrepôt garde les items d'une connexion coupée (None si elle n'est pas coupée)."""
     if c.status != "coupee" or not c.coupe_at:
         return None
-    return c.coupe_at + temporalite.duree_jours_rp(cat.DUREE_ENTREPOT_JOURS_RP)
+    return c.coupe_at + temporalite.duree_jours_rp(cat.ALERTE_ENTREPOT_JOURS_RP)
 
 def connexion_gardee(c: models.ScoreConnexions) -> bool:
     fin = fin_garde(c)
@@ -632,7 +632,7 @@ def definir_items(db: Session, user, producteurID: int, repartition: list[dict])
     voulus = []
     for entree in repartition:
         receveurID, nombre = (entree or {}).get("receveur_id"), (entree or {}).get("nombre")
-        if not isinstance(receveurID, int) or not isinstance(nombre, int) or isinstance(nombre, bool) or nombre < 0 or nombre > cat.ITEMS_FINIS_MAX_PAR_BATIMENT:
+        if not isinstance(receveurID, int) or not isinstance(nombre, int) or isinstance(nombre, bool) or nombre < 0 or nombre > cat.EMPLACEMENTS_PAR_BATIMENT:
             raise HTTPException(status_code=400, detail="Répartition invalide")
         voulus += [receveurID] * nombre
     _batiments_de_la_civilisation(db, set(voulus), ville.civilisation_id, "Un bâtiment renforcé")
@@ -1194,7 +1194,7 @@ def utiliser_cession(db: Session, user, cessionID: int, cibles: list[dict]) -> d
     voulus = []
     for entree in cibles:
         cibleID, nombre = (entree or {}).get("batiment_id"), (entree or {}).get("nombre")
-        if not isinstance(cibleID, int) or not isinstance(nombre, int) or isinstance(nombre, bool) or nombre < 0 or nombre > cat.ITEMS_FINIS_MAX_PAR_BATIMENT:
+        if not isinstance(cibleID, int) or not isinstance(nombre, int) or isinstance(nombre, bool) or nombre < 0 or nombre > cat.EMPLACEMENTS_PAR_BATIMENT:
             raise HTTPException(status_code=400, detail="Répartition invalide")
         voulus += [cibleID] * nombre
     if len(voulus) > cession.nombre:

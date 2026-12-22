@@ -102,13 +102,13 @@ class LogementsTest(unittest.TestCase):
         m.item(bibliotheque, immeuble)
         r = m.calcul()
         self.assertEqual(codes(r), [])
-        self.assertEqual(r["batiments"][immeuble]["points"]["UC"], 10 + cat.POINTS_PAR_ITEM)
+        self.assertEqual(r["batiments"][immeuble]["points"]["UC"], 10 + cat.POINTS_PAR_ITEM_SANS_SOURCE)
         self.assertIn("maison", cat.ITEMS_FINIS["pain"]["donne_a"])
 
 
 class ChainesTest(unittest.TestCase):
     def test_exemple_forge_deux_mines(self):
-        # SCORE_RP.md : une forge alimentée par 2 mines produit 4 UM, à répartir entre les casernes
+        # SCORE_RP.md : une forge alimentée par 2 mines produit 2 armes (+1 UM chacune), à répartir entre les casernes
         m = Monde()
         mine1, mine2 = m.bat(1, "mine"), m.bat(1, "mine")
         forge = m.bat(1, "forge")
@@ -119,9 +119,9 @@ class ChainesTest(unittest.TestCase):
         m.item(forge, caserne2)
         r = m.calcul()
         self.assertEqual(codes(r), [])
-        self.assertEqual(r["batiments"][caserne1]["points"]["UM"], 7)
-        self.assertEqual(r["batiments"][caserne2]["points"]["UM"], 7)
-        self.assertEqual(r["villes"][1]["UM"], 14)
+        self.assertEqual(r["batiments"][caserne1]["points"]["UM"], 6)
+        self.assertEqual(r["batiments"][caserne2]["points"]["UM"], 6)
+        self.assertEqual(r["villes"][1]["UM"], 12)
         self.assertEqual(r["batiments"][forge]["bonus_inutilises"], 0)
         self.assertEqual(r["batiments"][mine1]["places_libres"], 2)
 
@@ -134,7 +134,7 @@ class ChainesTest(unittest.TestCase):
             m.alim(mine, forge, "minerai")
         m.item(forge, caserne, fois=2)
         r = m.calcul()
-        self.assertEqual(r["batiments"][caserne]["points"]["UM"], 9)
+        self.assertEqual(r["batiments"][caserne]["points"]["UM"], 7)
         self.assertEqual(r["batiments"][forge]["bonus_inutilises"], 1)
         self.assertEqual(r["inventaire"]["bonus_inutilises"], [{"producteur_id": forge, "item": "armes", "nombre": 1}])
 
@@ -169,7 +169,7 @@ class ChainesTest(unittest.TestCase):
         self.assertEqual(r["batiments"][champ]["places_libres"], 0)
 
     def test_bonus_sources_max(self):
-        self.assertEqual(cat.ITEMS_BRUTS_MAX_PAR_BONUS, 4)
+        self.assertEqual(cat.PRODUCTION_MAX, 4)
         m = Monde()
         forge = m.bat(1, "forge")
         for _ in range(5):
@@ -178,18 +178,18 @@ class ChainesTest(unittest.TestCase):
         self.assertEqual(codes(r), ["bonus_plein"])
         self.assertEqual(r["batiments"][forge]["items_produits"], 4)
 
-    def test_receveur_trois_items(self):
+    def test_receveur_deux_items(self):
         m = Monde()
         forge = m.bat(1, "forge")
         for _ in range(3):
             m.alim(m.bat(1, "mine"), forge, "minerai")
         arene = m.bat(1, "arene")
         caserne = m.bat(1, "caserne")
-        m.item(forge, caserne, fois=3)
+        m.item(forge, caserne, fois=2)
         m.item(arene, caserne)
         r = m.calcul()
         self.assertEqual(codes(r), ["receveur_plein"])
-        self.assertEqual(r["batiments"][caserne]["points"]["UM"], 11)
+        self.assertEqual(r["batiments"][caserne]["points"]["UM"], 7)
 
     def test_item_au_mauvais_type(self):
         m = Monde()
@@ -243,15 +243,15 @@ class PaturagesTest(unittest.TestCase):
 class ReligionTest(unittest.TestCase):
     def test_ur_a_la_religion_du_batiment(self):
         m = Monde()
-        jardin = m.bat(1, "jardin_simples")
+        jardin = m.bat(1, "jardin_herbes")
         encens = m.bat(1, "atelier_encens")
         temple = m.bat(1, "temple", religion_id=3)
         m.bat(1, "chapelle", religion_id=4)
-        m.alim(jardin, encens, "simples")
+        m.alim(jardin, encens, "herbes")
         m.item(encens, temple)
         r = m.calcul()
-        self.assertEqual(r["villes"][1]["UR"], {3: 9, 4: 2})
-        self.assertEqual(r["villes"][1]["UR_total"], 11)
+        self.assertEqual(r["villes"][1]["UR"], {3: 8, 4: 2})
+        self.assertEqual(r["villes"][1]["UR_total"], 10)
 
     def test_monastere_ur_et_uc(self):
         m = Monde()
@@ -326,7 +326,7 @@ class OccupationTest(unittest.TestCase):
         m.item(forge, caserne)
         m.occuper(caserne)
         r = m.calcul()
-        self.assertEqual(r["batiments"][caserne]["points"]["UM"], 3.5)
+        self.assertEqual(r["batiments"][caserne]["points"]["UM"], 3)
 
     def test_source_occupee_item_a_un(self):
         m = Monde()
@@ -337,7 +337,7 @@ class OccupationTest(unittest.TestCase):
         i, = m.item(forge, caserne)
         m.occuper(mine)
         r = m.calcul()
-        self.assertEqual(r["batiments"][caserne]["points"]["UM"], 6)
+        self.assertEqual(r["batiments"][caserne]["points"]["UM"], 5.5)
         self.assertTrue(r["items"][i]["degrade"])
 
     def test_items_sains_d_abord(self):
@@ -350,7 +350,7 @@ class OccupationTest(unittest.TestCase):
         m.alim(libre, forge, "minerai")
         m.item(forge, caserne)
         m.occuper(occupee)
-        self.assertEqual(m.calcul()["batiments"][caserne]["points"]["UM"], 7)
+        self.assertEqual(m.calcul()["batiments"][caserne]["points"]["UM"], 6)
 
 
 class ConnexionsTest(unittest.TestCase):
@@ -373,7 +373,7 @@ class ConnexionsTest(unittest.TestCase):
 
     def test_connexion_ouverte(self):
         r, caserne, _ = self.chaine_entre_deux_villes("ouverte")
-        self.assertEqual(r["batiments"][caserne]["points"]["UM"], 7)
+        self.assertEqual(r["batiments"][caserne]["points"]["UM"], 6)
         self.assertEqual(len(r["groupes"]), 1)
         self.assertEqual(r["groupes"][0]["villes"], [1, 2])
 
@@ -384,7 +384,7 @@ class ConnexionsTest(unittest.TestCase):
 
     def test_connexion_occupee(self):
         r, caserne, i = self.chaine_entre_deux_villes("occupee")
-        self.assertEqual(r["batiments"][caserne]["points"]["UM"], 6)
+        self.assertEqual(r["batiments"][caserne]["points"]["UM"], 5.5)
         self.assertTrue(r["items"][i]["degrade"])
 
     def test_connexion_entre_civilisations(self):
@@ -622,7 +622,7 @@ class CommerceTest(unittest.TestCase):
         m.alim(mine, forge, "minerai", cession_id=cession)
         m.item(forge, caserne)
         r = m.calcul()
-        self.assertEqual(r["batiments"][caserne]["points"]["UM"], cat.points_base("caserne").get("UM", 0) + cat.POINTS_PAR_ITEM_DEGRADE)
+        self.assertEqual(r["batiments"][caserne]["points"]["UM"], cat.points_base("caserne").get("UM", 0) + cat.POINTS_PAR_ITEM * cat.PART_ITEM_OCCUPE)
 
 
 
@@ -643,7 +643,7 @@ class EntrepotTest(unittest.TestCase):
 
     def test_items_gardes(self):
         r, caserne, i = self.chaine()
-        self.assertEqual(r["batiments"][caserne]["points"]["UM"], 7)
+        self.assertEqual(r["batiments"][caserne]["points"]["UM"], 6)
         self.assertTrue(r["items"][i]["garde"])
         self.assertEqual(len(r["groupes"]), 2)   # les points ne se partagent plus
 

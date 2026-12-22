@@ -160,17 +160,17 @@ class ScoreRpApiTest(BaseApi):
         r = client.put(f"/api/score-rp/batiments/{forge}/items", json={"receveurs": [{"receveur_id": caserne, "nombre": 2}]})
         self.assertEqual(r.status_code, 200, r.text)
         donnees = r.json()
-        self.assertEqual(donnees["score"]["UM"], 9)
+        self.assertEqual(donnees["score"]["UM"], 7)
         forge_infos = next(b for b in donnees["batiments"] if b["id"] == forge)
         self.assertEqual(forge_infos["sources"], [mine1, mine2])
-        self.assertEqual(forge_infos["items"], [{"receveur_id": caserne, "nombre": 2, "points": 4}])
+        self.assertEqual(forge_infos["items"], [{"receveur_id": caserne, "nombre": 2, "points": 2}])
         # Trop d'items pour la production : refusé
         r = client.put(f"/api/score-rp/batiments/{forge}/items", json={"receveurs": [{"receveur_id": caserne, "nombre": 3}]})
         self.assertEqual(r.status_code, 400)
         # Une source retirée : le dernier item donné part avec elle
         r = client.put(f"/api/score-rp/batiments/{forge}/sources", json={"sources": [mine1]})
         self.assertEqual(r.status_code, 200, r.text)
-        self.assertEqual(r.json()["score"]["UM"], 7)
+        self.assertEqual(r.json()["score"]["UM"], 6)
         # La dernière mine supprimée : plus aucun item
         r = client.delete(f"/api/score-rp/batiments/{mine1}")
         self.assertEqual(r.status_code, 200, r.text)
@@ -192,7 +192,7 @@ class ScoreRpApiTest(BaseApi):
         self.assertEqual(client.put(f"/api/score-rp/batiments/{tisserand}/sources", json={"sources": [paturage]}).status_code, 200)
         self.assertEqual(client.put(f"/api/score-rp/batiments/{tannerie}/sources", json={"sources": [paturage]}).status_code, 200)
         r = client.put(f"/api/score-rp/batiments/{tannerie}/items", json={"receveurs": [{"receveur_id": maison, "nombre": 1}]})
-        self.assertEqual(r.json()["score"]["UC"], 7)
+        self.assertEqual(r.json()["score"]["UC"], 6)
         # Plus de vaches : la tannerie perd sa source, et la maison son cuir
         r = client.put(f"/api/score-rp/batiments/{paturage}", json={"animaux": {"moutons": 6}})
         self.assertEqual(r.status_code, 200, r.text)
@@ -505,7 +505,7 @@ class CommerceApiTest(ConnexionsApiTest):
         r = self.en("voisin").put(f"/api/score-rp/cessions/{cession['id']}/usage", json={"cibles": [{"batiment_id": caserne, "nombre": 1}]})
         self.assertEqual(r.status_code, 200, r.text)
         apres = next(b for b in self.en("voisin").get(f"/api/score-rp/ville/{self.ids['etrangere']}").json()["batiments"] if b["id"] == caserne)
-        self.assertEqual(apres["points"]["UM"], avant["points"].get("UM", 0) + 2)
+        self.assertEqual(apres["points"]["UM"], avant["points"].get("UM", 0) + catalogue.POINTS_PAR_ITEM)
         self.assertEqual(apres["items_achetes"], 1)
         # La forge ne peut plus perdre sa mine : elle ne produirait plus ce qu'elle a cédé
         r = self.en("chef").put(f"/api/score-rp/batiments/{forge}/sources", json={"sources": []})
@@ -751,7 +751,7 @@ class EntrepotApiTest(ConnexionsApiTest):
             db.add(ligne)
             db.commit()
         b, _ = um_caserne()
-        self.assertEqual(b["points"]["UM"], avant["points"]["UM"] - 2)
+        self.assertEqual(b["points"]["UM"], avant["points"]["UM"] - catalogue.POINTS_PAR_ITEM)
         self.assertEqual(b["items_gardes"], 0)
         # Rouverte : la garde s'efface
         self.en("chef").post(f"/api/score-rp/connexions/{c['id']}/rouvrir")

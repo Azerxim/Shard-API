@@ -109,11 +109,11 @@ class AdminCatalogueTest(BaseApi):
         forge = self.declarer("forge", "Forge")
         self.assertEqual(self.admin("put", "reglages", json={"valeurs": {"places_par_source": 0}}).status_code, 400)
         self.assertEqual(self.admin("put", "reglages", json={"valeurs": {"inconnu": 2}}).status_code, 400)
-        r = self.admin("put", "reglages", json={"valeurs": {"places_par_source": 5, "items_bruts_max_par_bonus": 4}})
+        r = self.admin("put", "reglages", json={"valeurs": {"places_par_source": 5, "production_max": 4}})
         self.assertEqual(r.status_code, 200, r.text)
         self.assertEqual({g["cle"]: g["valeur"] for g in r.json()["reglages"]}["places_par_source"], 5)
         constantes = self.en("chef").get("/api/score-rp/catalogue").json()["constantes"]
-        self.assertEqual((constantes["places_par_source"], constantes["items_bruts_max_par_bonus"]), (5, 4))
+        self.assertEqual((constantes["places_par_source"], constantes["production_max"]), (5, 4))
         r = self.en("chef").put(f"/api/score-rp/batiments/{forge}/sources", json={"sources": [mine] * 4})
         self.assertEqual(r.status_code, 200, r.text)
         self.assertEqual(next(b for b in r.json()["batiments"] if b["id"] == mine)["places_libres"], 1)
@@ -123,7 +123,7 @@ class AdminCatalogueTest(BaseApi):
         self.assertEqual((batiments[mine]["places"], batiments[mine]["places_libres"]), (2, 0))
         self.assertTrue(batiments[forge]["anomalies"])  # 4 places branchées pour 2 : signalé, rien de supprimé
         # Revenir à la valeur du code efface le réglage
-        r = self.admin("put", "reglages", json={"valeurs": {"places_par_source": 3, "items_bruts_max_par_bonus": 4}})
+        r = self.admin("put", "reglages", json={"valeurs": {"places_par_source": 3, "production_max": 4}})
         self.assertEqual({g["cle"]: g["valeur"] for g in r.json()["reglages"]}["places_par_source"], 3)
 
 

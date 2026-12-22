@@ -27,10 +27,11 @@ Déroulé de `calculer` :
 3. Alimentations source → bâtiment à bonus : item brut compatible, places de la source (3, ou 2 pour un pâturage
    mixte), 1 item d'une même source vers un même bâtiment, 3 items bruts par bâtiment à bonus. Les places se comptent
    sur ce qui est déclaré ; une alimentation entre villes non reliées garde sa place mais ne produit rien.
-4. Items finis donnés : type renforcé, 3 items par bâtiment receveur, pas plus d'items donnés que de production
+4. Items finis donnés : type renforcé, EMPLACEMENTS_PAR_BATIMENT items par bâtiment receveur, pas plus d'items donnés que de production
    déclarée (moins les bonus cédés). Les items propres passent avant les items cédés dans la production, pour que le
-   score du cédant ne dépende pas de ce que l'acheteur en fait. Chaque item rapporte +2 (UC, UM ou UR selon l'item), ou +1 s'il vient d'une source ou d'un producteur
-   occupé, ou s'il passe par une connexion occupée.
+   score du cédant ne dépende pas de ce que l'acheteur en fait. Chaque item rapporte sa valeur (catalogue.valeur_item : +1 fini, +2 complexe ou sans source), la moitié
+   s'il vient d'une source ou d'un producteur occupé, ou s'il passe par une connexion occupée. (Le lot 3 du
+   système de production remplace ces liaisons par l'inventaire.)
 5. Points d'un bâtiment = base + items reçus ; occupé, il ne rapporte que 50 %. Les UR vont à la religion du bâtiment.
 6. Totaux par ville, par groupe (UM plafonnées à 75 % des UC du groupe) et par civilisation ; inventaire des places
    libres de sources et des bonus inutilisés.
@@ -86,7 +87,7 @@ class Connexion:
     bateau_a: bool = False
     bateau_b: bool = False
     caravanier: bool = False
-    gardee: bool = False   # coupée depuis moins de DUREE_ENTREPOT_JOURS_RP : un entrepôt garde ses items (lot 9)
+    gardee: bool = False   # coupée depuis moins de ALERTE_ENTREPOT_JOURS_RP : un entrepôt garde ses items (lot 9)
 
 @dataclass
 class Cession:
@@ -446,9 +447,9 @@ def calculer(etat: Etat) -> dict:
             anomalie("item_incompatible", f"{cat.batiment(producteur.type)['label']} ne produit pas d'item fini.", item_id=i.id)
             continue
         item = cat.item_fini(producteur.type)
-        if receveur.type not in cat.ITEMS_FINIS[item]["donne_a"]:
+        if receveur.type not in cat.item(item)["donne_a"]:
             anomalie("item_incompatible",
-                     f"{cat.ITEMS_FINIS[item]['label']} ne se donne pas à : {cat.batiment(receveur.type)['label']}.", item_id=i.id)
+                     f"{cat.item(item)['label']} ne se donne pas à : {cat.batiment(receveur.type)['label']}.", item_id=i.id)
             continue
         cession = None
         if i.cession_id is not None:
@@ -462,8 +463,8 @@ def calculer(etat: Etat) -> dict:
         elif items_donnes.get(producteur.id, 0) >= capacite_declaree(producteur):
             anomalie("item_sans_production", "Le producteur donne plus d'items qu'il n'en produit.", item_id=i.id)
             continue
-        if items_recus.get(receveur.id, 0) >= cat.ITEMS_FINIS_MAX_PAR_BATIMENT:
-            anomalie("receveur_plein", f"Un bâtiment reçoit au plus {cat.ITEMS_FINIS_MAX_PAR_BATIMENT} items finis.", item_id=i.id)
+        if items_recus.get(receveur.id, 0) >= cat.EMPLACEMENTS_PAR_BATIMENT:
+            anomalie("receveur_plein", f"Un bâtiment reçoit au plus {cat.EMPLACEMENTS_PAR_BATIMENT} items finis.", item_id=i.id)
             continue
         if cession is not None:
             servies[cession.id] = servies.get(cession.id, 0) + 1
@@ -484,8 +485,8 @@ def calculer(etat: Etat) -> dict:
             continue
         items_produits[producteur.id] = rang + 1
         degrade = production[rang] or lien == "occupee"
-        valeur = cat.POINTS_PAR_ITEM_DEGRADE if degrade else cat.POINTS_PAR_ITEM
-        unite = cat.ITEMS_FINIS[item]["unite"]
+        valeur = cat.valeur_item(item) * (cat.PART_ITEM_OCCUPE if degrade else 1)
+        unite = cat.item(item)["unite"]
         points[receveur.id][unite] = points[receveur.id].get(unite, 0) + valeur
         details_items[i.id] = {"actif": True, "points": valeur, "unite": unite, "degrade": degrade, "raison": None,
                                "garde": lien == "gardee"}

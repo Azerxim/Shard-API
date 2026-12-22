@@ -152,7 +152,7 @@ def _definition(body: dict, categorie: str, ancienne: dict | None) -> dict:
         if not accepte:
             raise HTTPException(status_code=400, detail="Un bâtiment à bonus transforme au moins un item brut")
         definition["accepte"] = accepte
-        if body.get("item") not in cat.ITEMS_FINIS:
+        if cat.item(body.get("item") or "") is None:
             raise HTTPException(status_code=400, detail="Choisissez l'item fini que produit le bâtiment à bonus")
         definition["item"] = body["item"]
         sources = _taux(body.get("sources_max"), "Sources du bâtiment à bonus")

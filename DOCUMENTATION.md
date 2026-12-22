@@ -821,7 +821,7 @@ ville supprimée est simplement détachée.
 | POST | `/admin/batiments` | Admins | Ajoute un type `{ type, label, categorie, points?, limite?, produit?, places?, accepte?, sources_max?, item?, effet? }` |
 | PUT / DELETE | `/admin/batiments/{Type}` | Admins | Modifie (pas la catégorie) ou supprime (refusé si déclaré dans une ville ou nécessaire aux règles) |
 | POST | `/admin/batiments/{Type}/retablir` | Admins | Rend à un bâtiment du code sa valeur d'origine (ou le remet au catalogue) |
-| PUT | `/admin/reglages` | Admins | `{ valeurs: { places_par_source?, places_paturage_mixte?, items_bruts_max_par_bonus? } }` |
+| PUT | `/admin/reglages` | Admins | `{ valeurs: { places_par_source?, places_paturage_mixte?, production_max?, emplacements_par_batiment?, points_par_item?, points_par_item_complexe?, points_par_item_sans_source?, alerte_jours_rp?, alerte_entrepot_jours_rp? } }` |
 
 Catalogue administré : `score_rp/catalogue.py` donne les valeurs de base ; les tables `scorecataloguebatiments`
 (bâtiments ajoutés, modifiés ou retirés) et `scorereglages` (taux) les ajustent, relues avant chaque requête
