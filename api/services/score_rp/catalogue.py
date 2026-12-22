@@ -285,7 +285,7 @@ def production_max(type_: str) -> int:
         return 0
     return info.get("production_max") or info.get("sources_max") or PRODUCTION_MAX
 
-sources_max = production_max  # ancien nom, lu par le calcul jusqu'au lot 3
+sources_max = production_max  # ancien nom, lu par l'ancien calcul (ancien_calcul.py) jusqu'au lot 4
 
 def item_fini(type_: str) -> str | None:
     # Item produit par un bâtiment à bonus ou un spécial sans source (fini ou complexe)

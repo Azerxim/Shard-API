@@ -58,7 +58,7 @@ from ...db import models
 from .. import crud, crud_historique, crud_nettoyage, crud_notifications, temporalite
 from ..crud_conflits import can_manage_entity, is_moderateur
 from . import catalogue as cat
-from .calcul import Alimentation, Batiment, Cession, Connexion, Etat, ItemDonne, calculer, nouvelles_anomalies
+from .ancien_calcul import Alimentation, Batiment, Cession, Connexion, Etat, ItemDonne, calculer, nouvelles_anomalies
 
 NOM_MAX = 100
 ANIMAUX_MAX = 10000
