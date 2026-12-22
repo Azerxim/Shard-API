@@ -1,0 +1,12 @@
+/* Source de la feuille de style générée assets/css/app.css (npm run css:build), pour les pages de l'API (accueil, /docs…).
+   Tailwind ne garde que les classes trouvées dans templates/ et dans le rendu de la documentation : relancer la commande
+   après avoir ajouté une classe, et commiter app.css (le serveur ne la reconstruit pas). */
+
+@import "tailwindcss" source(none);
+
+@source "../../templates";
+@source "../../api/core/documentation.py";
+
+@plugin "daisyui" {
+  themes: light --default, dark --prefersdark;
+}

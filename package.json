@@ -13,6 +13,13 @@
     "pm2:restart": "pm2 restart shard-api",
     "pm2:logs": "pm2 logs shard-api",
     "pm2:delete": "pm2 delete shard-api",
+    "css:build": "tailwindcss -i assets/css/tailwind.css -o assets/css/app.css --minify",
+    "css:watch": "tailwindcss -i assets/css/tailwind.css -o assets/css/app.css --watch",
     "test": "echo \"Error: no test specified\" && exit 1"
+  },
+  "devDependencies": {
+    "@tailwindcss/cli": "^4.3.3",
+    "daisyui": "^5.7.40",
+    "tailwindcss": "^4.3.3"
   }
 }

@@ -292,7 +292,7 @@ Shard-API/
 │       ├── monde.py             # /api/monde
 │       └── _template.py         # Modèle vide pour un nouveau routeur (non inclus)
 ├── templates/                   # Pages Jinja2 (accueil, documentation, docs, redoc, 404, version)
-├── assets/                      # CSS (dont documentation.css), images
+├── assets/                      # CSS (dont documentation.css ; app.css est généré depuis tailwind.css : npm install && npm run css:build), images
 ├── DOCUMENTATION.md             # Ce document (servi sur /documentation)
 ├── config.json(.template)       # Configuration
 ├── config.development.json(.template)

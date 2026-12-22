@@ -9,6 +9,7 @@ from contextlib import asynccontextmanager
 from .db.database import get_db, create_db_and_tables, check_database_tables, migrate_commerces_owner_to_members, migrate_livres_civilisation_to_liens, migrate_catalogue_prix_en_petits_tetras, supprimer_ajustements_population, separer_logements, passer_au_systeme_de_production, supprimer_anciennes_liaisons, appliquer_equilibrage_temperance
 
 from .core import utils
+from .core.compression import CompressionMiddleware
 from topazdevsdk import colors
 from .services import crud, crud_nettoyage, crud_personnages
 from .services.score_rp import service as score_rp_service
@@ -117,6 +118,9 @@ app.add_middleware(
     allow_methods=["*"],
     allow_headers=["*"],
 )
+
+# Réponses compressées (JSON surtout), y compris sans serveur web devant l'API
+app.add_middleware(CompressionMiddleware, minimum_size=1000, compresslevel=5)
 
 ################# Static files #################
 
