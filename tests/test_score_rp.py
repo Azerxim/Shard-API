@@ -523,13 +523,25 @@ class GroupesTest(unittest.TestCase):
         self.assertEqual(r["villes"][1]["UM_retenues"], 0.8)
 
     def test_pas_de_soldats_sans_habitants(self):
-        # Une mine sans logement : -1 UC, aucun soldat retenu (jamais en dessous de zéro)
+        # Une mine sans logement : aucun habitant (jamais en dessous de zéro), aucun soldat retenu
         m = Monde()
         m.bat(1, "mine")
         m.bat(1, "caserne")
         r = m.calcul()
-        self.assertEqual((r["villes"][1]["UC"], r["villes"][1]["UM_retenues"]), (-1, 0))
+        self.assertEqual((r["villes"][1]["UC"], r["villes"][1]["UM_retenues"]), (0, 0))
         self.assertEqual(r["groupes"][0]["plafond_UM"], 0)
+        self.assertEqual(r["civilisations"][10]["UC"], 0)
+
+    def test_une_ville_sans_habitants_ne_retire_rien_aux_autres(self):
+        m = Monde({1: 1, 2: 1})
+        m.bat(1, "mine")
+        m.bat(1, "forge")
+        m.bat(2, "immeuble")
+        m.connexion(1, 2, "ouverte")
+        r = m.calcul()
+        self.assertEqual((r["villes"][1]["UC"], r["villes"][2]["UC"]), (0, 3))
+        self.assertEqual(r["groupes"][0]["total"]["UC"], 3)
+        self.assertEqual(r["civilisations"][1]["UC"], 3)
 
     def test_points_partages(self):
         m = Monde({1: 10, 2: 10})

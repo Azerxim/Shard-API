@@ -189,6 +189,83 @@ class AdminCatalogueTest(BaseApi):
         self.assertEqual(r.status_code, 200, r.text)
         self.assertEqual(next(i for i in r.json()["items_complexes"] if i["item"] == "festin")["label"], "Grand festin")
 
+    def item_admin(self, donnees, cle):
+        return next(i for g in ("bruts", "finis", "complexes") for i in donnees[f"items_{g}"] if i["item"] == cle)
+
+    def test_items_bruts_et_finis(self):
+        # Un brut n'a qu'un nom ; un fini a ses receveurs et son unité
+        self.assertEqual(self.admin("post", "items", json={"item": "olive", "label": "Olive", "genre": "autre"}).status_code, 400)
+        self.assertEqual(self.admin("post", "items", json={"item": "ble", "label": "Blé", "genre": "brut"}).status_code, 400)
+        self.assertEqual(self.admin("post", "items", json={"item": "huile", "label": "Huile", "genre": "fini"}).status_code, 400)
+        r = self.admin("post", "items", json={"item": "olive", "label": "Olive", "genre": "brut"})
+        self.assertEqual(r.status_code, 200, r.text)
+        r = self.admin("post", "items", json={"item": "huile", "label": "Huile", "genre": "fini", "donne_a": ["maison"], "unite": "UC"})
+        self.assertEqual(r.status_code, 200, r.text)
+        self.assertEqual((self.item_admin(r.json(), "olive")["produit_par"], self.item_admin(r.json(), "huile")["points"]), ([], 1))
+        # Produits par une source et un atelier ajoutés, reçus par une maison
+        r = self.admin("post", "batiments", json={"type": "oliveraie", "label": "Oliveraie", "categorie": "source", "produit": ["olive"]})
+        self.assertEqual(r.status_code, 200, r.text)
+        r = self.admin("post", "batiments", json={"type": "pressoir", "label": "Pressoir", "categorie": "bonus", "recettes": {"huile": {"olive": 2}}})
+        self.assertEqual(r.status_code, 200, r.text)
+        olive = self.item_admin(r.json(), "olive")
+        self.assertEqual((olive["produit_par"], olive["ingredient_de"]), (["oliveraie"], ["pressoir"]))
+        self.declarer("oliveraie")
+        pressoir, maison = self.declarer("pressoir"), self.declarer("maison")
+        self.assertEqual(self.en("chef").put(f"/api/score-rp/batiments/{pressoir}/production", json={"productions": {"huile": 1}}).status_code, 200)
+        r = self.en("chef").put(f"/api/score-rp/batiments/{maison}/receptions", json={"items": ["huile"]})
+        self.assertEqual(r.status_code, 200, r.text)
+        self.assertEqual(next(b for b in r.json()["batiments"] if b["id"] == maison)["points"]["UC"], 2)
+        # Tant qu'ils servent, ils ne se suppriment pas ; le genre ne change pas
+        self.assertIn("Oliveraie", self.admin("delete", "items/olive").json()["detail"])
+        self.assertIn("Pressoir", self.admin("delete", "items/huile").json()["detail"])
+        self.assertEqual(self.admin("put", "items/olive", json={"label": "Olive", "genre": "fini"}).status_code, 400)
+
+    def test_ingredient_non_supprimable(self):
+        self.admin("post", "items", json={"item": "olive", "label": "Olive", "genre": "brut"})
+        self.admin("post", "batiments", json={"type": "pressoir", "label": "Pressoir", "categorie": "bonus", "recettes": {"pain": {"ble|olive": 2}}})
+        r = self.admin("delete", "items/olive")
+        self.assertEqual(r.status_code, 400)
+        self.assertIn("ingrédient de : Pressoir", r.json()["detail"])
+        self.assertEqual(self.admin("delete", "batiments/pressoir").status_code, 200)
+        r = self.admin("delete", "items/olive")
+        self.assertEqual(r.status_code, 200, r.text)
+        self.assertNotIn("olive", [i["item"] for i in r.json()["items_bruts"]])
+
+    def test_modifier_et_retablir_un_item(self):
+        maison = self.declarer("maison")
+        self.declarer("bibliotheque")
+        self.assertEqual(self.en("chef").put(f"/api/score-rp/batiments/{maison}/receptions", json={"items": ["savoir"]}).status_code, 200)
+        uc = lambda: self.en("chef").get(f"/api/score-rp/ville/{self.ids['ville']}").json()["score"]["UC"]
+        self.assertEqual(uc(), 3)
+        # Le savoir reste sans source (+2) ; la maison ne le reçoit plus
+        r = self.admin("put", "items/savoir", json={"label": "Érudition", "donne_a": ["immeuble"], "unite": "UC"})
+        self.assertEqual(r.status_code, 200, r.text)
+        savoir = self.item_admin(r.json(), "savoir")
+        self.assertEqual((savoir["label"], savoir["sans_source"], savoir["modifie"], savoir["points"]), ("Érudition", True, True, 2))
+        self.assertEqual(uc(), 1)
+        self.assertEqual(self.admin("delete", "items/savoir").status_code, 400)
+        r = self.admin("post", "items/savoir/retablir")
+        self.assertEqual((self.item_admin(r.json(), "savoir")["label"], self.item_admin(r.json(), "savoir")["modifie"]), ("Savoir", False))
+        self.assertEqual(uc(), 3)
+        self.assertEqual(self.admin("post", "items/inconnu/retablir").status_code, 400)
+        r = self.admin("put", "items/ble", json={"label": "Froment"})
+        self.assertEqual(self.item_admin(r.json(), "ble")["label"], "Froment")
+
+    def test_productions_du_paturage(self):
+        corps = {"label": "Pâturage"}
+        self.assertEqual(self.admin("put", "batiments/paturage", json={**corps, "especes": {"poules": []}}).status_code, 400)
+        self.assertEqual(self.admin("put", "batiments/paturage", json={**corps, "especes": {"lamas": ["laine"]}}).status_code, 400)
+        r = self.admin("put", "batiments/paturage", json={**corps, "especes": {"cochons": ["viande", "cuir"]}})
+        self.assertEqual(r.status_code, 200, r.text)
+        self.assertEqual(self.type_admin(r.json(), "paturage")["especes"]["cochons"], ["viande", "cuir"])
+        self.assertIn("paturage", self.item_admin(r.json(), "cuir")["produit_par"])
+        r = self.en("chef").post("/api/score-rp/batiments", json={"ville_id": self.ids["ville"], "type": "paturage", "animaux": {"cochons": 4}})
+        paturage = r.json()["batiments"][-1]["id"]
+        r = self.en("chef").put(f"/api/score-rp/batiments/{paturage}/production", json={"item": "cuir"})
+        self.assertEqual(r.status_code, 200, r.text)
+        r = self.admin("post", "batiments/paturage/retablir")
+        self.assertEqual(self.type_admin(r.json(), "paturage")["especes"]["cochons"], ["viande"])
+
 
 if __name__ == "__main__":
     import unittest

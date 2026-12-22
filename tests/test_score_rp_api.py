@@ -168,7 +168,7 @@ class ScoreRpApiTest(BaseApi):
         infos = next(b for b in donnees["batiments"] if b["id"] == mine)
         self.assertEqual(infos["production"], {"fer": 6})   # le premier item possible, par défaut
         self.assertEqual([p["item"] for p in infos["produits_possibles"]], ["fer", "charbon", "or", "pierre"])
-        self.assertEqual(donnees["score"]["UC"], -1)        # ses mineurs : un habitant
+        self.assertEqual(donnees["score"]["UC"], 0)         # ses mineurs sans logement : zéro, pas -1
         client = self.en("chef")
         r = client.put(f"/api/score-rp/batiments/{mine}/production", json={"item": "or"})
         self.assertEqual(r.status_code, 200, r.text)
@@ -245,7 +245,7 @@ class ScoreRpApiTest(BaseApi):
         # perd son fromage (en manque, pas refusé)
         r = client.put(f"/api/score-rp/batiments/{paturage}", json={"animaux": {"moutons": 6}})
         self.assertEqual(r.status_code, 200, r.text)
-        self.assertEqual(r.json()["score"]["UC"], 1 - 2)
+        self.assertEqual(r.json()["score"]["UC"], 0)   # 1 - 2, ramené à zéro
         infos = {b["id"]: b for b in r.json()["batiments"]}
         self.assertEqual(infos[paturage]["production"], {"laine": 6})
         self.assertEqual(infos[fromagerie]["statut"], "manque")

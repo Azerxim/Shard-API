@@ -1273,8 +1273,7 @@ def detacher_ville_du_commerce(db: Session, villeID: int):
 CAPITALES = ("hotel_de_ville", "maison_conseil")
 
 def habitants(score: dict) -> int:
-    # Une ville d'ateliers sans logements a des UC négatives : aucun habitant, pas moins
-    return max(0, int(math.floor(score.get("UC") or 0)))
+    return int(math.floor(score.get("UC") or 0))
 
 def soldats(score: dict) -> int:
     return int(math.floor(score.get("UM_retenues") or 0))

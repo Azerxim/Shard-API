@@ -112,6 +112,7 @@ class TypeBatiment(BaseModel):
     categorie: str | None = None            # fixée à la création
     points: dict[str, int | None] = {}
     limite: str | None = None
+    especes: dict[str, list[str]] | None = None  # pâturage : { espèce: items bruts possibles }
     produit: list[str] = []                 # source : items bruts possibles (un seul choisi par bâtiment)
     places: int | None = None               # source : vide = taux général
     recettes: dict[str, dict[str, int]] = {}  # atelier : { item produit: { ingrédient (« a|b » au choix): nombre } }
@@ -123,11 +124,13 @@ class TypeBatiment(BaseModel):
 class Reglages(BaseModel):
     valeurs: dict[str, int]
 
-class ItemComplexe(BaseModel):
+class ItemCatalogue(BaseModel):
+    genre: str | None = None                # brut, fini ou complexe (par défaut), fixé à la création
+    sans_source: bool = False               # item fini d'un bâtiment spécial, sans recette ; fixé à la création
     item: str | None = None                 # identifiant, à la création seulement
     label: str
-    donne_a: list[str]                      # types de bâtiments qui le reçoivent (sa recette est dans l'atelier)
-    unite: str                              # UC, UM ou UR
+    donne_a: list[str] = []                 # fini, complexe : types de bâtiments qui le reçoivent (sa recette est dans l'atelier)
+    unite: str | None = None                # fini, complexe : UC, UM ou UR
 
 @router.get("/admin/catalogue")
 def read_catalogue_admin(current_user: CurrentAdmin, db: Session = Depends(get_db)):
@@ -151,16 +154,20 @@ def restore_type_batiment(Type: str, current_user: CurrentAdmin, db: Session = D
     return _json(admin.retablir_type(db, current_user, Type))
 
 @router.post("/admin/items")
-def create_item_complexe(body: ItemComplexe, current_user: CurrentAdmin, db: Session = Depends(get_db)):
+def create_item(body: ItemCatalogue, current_user: CurrentAdmin, db: Session = Depends(get_db)):
     return _json(admin.enregistrer_item(db, current_user, body.item, body.model_dump(), creation=True))
 
 @router.put("/admin/items/{Item}")
-def update_item_complexe(Item: str, body: ItemComplexe, current_user: CurrentAdmin, db: Session = Depends(get_db)):
+def update_item(Item: str, body: ItemCatalogue, current_user: CurrentAdmin, db: Session = Depends(get_db)):
     return _json(admin.enregistrer_item(db, current_user, Item, body.model_dump(), creation=False))
 
 @router.delete("/admin/items/{Item}")
-def delete_item_complexe(Item: str, current_user: CurrentAdmin, db: Session = Depends(get_db)):
+def delete_item(Item: str, current_user: CurrentAdmin, db: Session = Depends(get_db)):
     return _json(admin.supprimer_item(db, current_user, Item))
+
+@router.post("/admin/items/{Item}/retablir")
+def restore_item(Item: str, current_user: CurrentAdmin, db: Session = Depends(get_db)):
+    return _json(admin.retablir_item(db, current_user, Item))
 
 @router.put("/admin/reglages")
 def update_reglages(body: Reglages, current_user: CurrentAdmin, db: Session = Depends(get_db)):

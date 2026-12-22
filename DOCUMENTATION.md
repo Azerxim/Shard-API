@@ -820,16 +820,17 @@ ville supprimée est simplement détachée.
 | GET | `/civilisation/{CivilisationID}/commerce` | Membres, modérateurs RP | Partenaires reliés par une liaison commerciale (et leurs villes), items libres de chaque réseau (`offres`), cessions données, reçues et closes |
 | POST | `/cessions` | Dirigeants du cédant, modérateurs RP | `{ ville_id, acheteur_id, acheteur_ville_id?, item, nombre, fin_rp }` : cède des items libres du réseau de `ville_id` jusqu'à la date RP `fin_rp` |
 | POST | `/cessions/{ID}/annuler` | Dirigeants de l'acheteur, modérateurs RP | L'acheteur y renonce ; le cédant attend la date fixée |
-| GET | `/admin/catalogue` | Admins | Catalogue pour la page « Bâtiments du score RP » : bâtiments (origine, modifié, déclarés, requis), bâtiments retirés, items complexes, taux |
-| POST | `/admin/batiments` | Admins | Ajoute un type `{ type, label, categorie, points?, limite?, produit?, places?, recettes?, production_max?, emplacements?, item?, effet? }` ; `recettes` d'un atelier : `{ item produit: { ingrédient: nombre } }`, un ingrédient `a\|b` se prend au choix |
+| GET | `/admin/catalogue` | Admins | Catalogue pour la page « Bâtiments du score RP » : bâtiments (origine, modifié, déclarés, requis), bâtiments retirés, items bruts, finis et complexes (origine, modifié, `produit_par`, `ingredient_de`, `utilise`), espèces du pâturage, taux |
+| POST | `/admin/batiments` | Admins | Ajoute un type `{ type, label, categorie, points?, limite?, produit?, especes?, places?, recettes?, production_max?, emplacements?, item?, effet? }` ; `recettes` d'un atelier : `{ item produit: { ingrédient: nombre } }`, un ingrédient `a\|b` se prend au choix |
 | PUT / DELETE | `/admin/batiments/{Type}` | Admins | Modifie (pas la catégorie) ou supprime (refusé si déclaré dans une ville ou nécessaire aux règles) |
 | POST | `/admin/batiments/{Type}/retablir` | Admins | Rend à un bâtiment du code sa valeur d'origine (ou le remet au catalogue) |
-| POST | `/admin/items` | Admins | Ajoute un item complexe `{ item, label, donne_a: [type…], unite }` (sa recette se donne dans l'atelier qui le produit) |
-| PUT / DELETE | `/admin/items/{Item}` | Admins | Modifie ou supprime (refusé pour un item du code, ou s'il est produit par un atelier ou reçu dans une ville) |
+| POST | `/admin/items` | Admins | Ajoute un item `{ genre: brut\|fini\|complexe, item, label, donne_a?: [type…], unite?, sans_source? }` (`complexe` par défaut ; un brut n'a qu'un nom ; la recette se donne dans l'atelier qui le produit) |
+| PUT / DELETE | `/admin/items/{Item}` | Admins | Modifie (pas le genre ni `sans_source`) ou supprime (refusé pour un item du code, ou s'il est produit par un bâtiment, pris par une recette, ou déclaré dans une ville) |
+| POST | `/admin/items/{Item}/retablir` | Admins | Rend à un item du code sa valeur d'origine |
 | PUT | `/admin/reglages` | Admins | `{ valeurs: { places_par_source?, production_max?, emplacements_par_batiment?, cout_civil?, points_par_item?, points_par_item_complexe?, points_par_item_sans_source?, alerte_jours_rp?, alerte_entrepot_jours_rp? } }` |
 
 Catalogue administré : `score_rp/catalogue.py` donne les valeurs de base ; les tables `scorecataloguebatiments`
-(bâtiments ajoutés, modifiés ou retirés), `scorecatalogueitems` (items complexes : `item`, `definition` JSON) et
+(bâtiments ajoutés, modifiés ou retirés), `scorecatalogueitems` (items bruts, finis et complexes : `item`, `definition` JSON avec `genre`, complexe s'il manque) et
 `scorereglages` (taux) les ajustent, relues avant chaque requête
 (`service.rafraichir_catalogue`, avec les monuments retenus). Une source, un atelier ou un bâtiment qui reçoit des
 items peut avoir son propre taux (`places`, `production_max`, `emplacements`), sinon le taux général. Chaque source et

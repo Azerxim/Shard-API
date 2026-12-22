@@ -137,7 +137,12 @@ ITEMS_COMPLEXES: dict[str, dict] = {
     "arbalete": {"label": "Arbalète", "donne_a": MILITAIRES, "unite": "UM"},
     "vin": {"label": "Vin", "donne_a": RELIGIEUX, "unite": "UR"},
 }
+
+# Items du code, avant ceux que les administrateurs ajoutent ou modifient (table scorecatalogueitems)
+ITEMS_BRUTS_BASE = dict(ITEMS_BRUTS)
+ITEMS_FINIS_BASE = dict(ITEMS_FINIS)
 ITEMS_COMPLEXES_BASE = dict(ITEMS_COMPLEXES)
+GENRES = ("brut", "fini", "complexe")
 
 # Espèces d'un pâturage et items bruts qu'elles produisent (le pâturage choisit l'un d'eux)
 ESPECES = {
@@ -146,6 +151,7 @@ ESPECES = {
     "cochons": {"label": "Cochons", "items": ("viande",)},
     "poules": {"label": "Poules", "items": ("oeuf", "viande")},
 }
+ESPECES_BASE = dict(ESPECES)        # avant les réglages : la définition du pâturage peut porter « especes »
 
 # ===== Bâtiments =====
 # Clés d'un type :
@@ -374,6 +380,14 @@ def item(cle: str) -> dict | None:
     """Item fini ou complexe (libellé, donne_a, unite)."""
     return ITEMS_FINIS.get(cle) or ITEMS_COMPLEXES.get(cle)
 
+def genre_item(cle: str) -> str | None:
+    """Genre d'un item : brut, fini ou complexe (None s'il est inconnu)."""
+    if cle in ITEMS_BRUTS:
+        return "brut"
+    if cle in ITEMS_FINIS:
+        return "fini"
+    return "complexe" if cle in ITEMS_COMPLEXES else None
+
 def est_complexe(cle: str | None) -> bool:
     return cle in ITEMS_COMPLEXES
 
@@ -425,12 +439,29 @@ def types_requis() -> set[str]:
     """Types que le code ou les items finis nomment : ils ne se suppriment pas."""
     return TYPES_REQUIS | receveurs() | {"maison", "immeuble"}
 
-def lire_item_complexe(definition) -> dict | None:
-    """Définition d'un item complexe rangée en JSON (scorecatalogueitems), ou None si elle est incomplète. Sa recette
-    est dans l'atelier qui le produit (« recettes »)."""
-    if not isinstance(definition, dict) or not definition.get("label") or definition.get("unite") not in UNITES:
+def lire_item(definition) -> tuple[str, dict] | None:
+    """(genre, définition) d'un item rangé en JSON (scorecatalogueitems), ou None s'il est incomplet. Sans « genre » :
+    un item complexe (les seuls rangés à l'origine). Sa recette est dans l'atelier qui le produit (« recettes »)."""
+    if not isinstance(definition, dict) or not definition.get("label"):
         return None
-    return {"label": definition["label"], "donne_a": tuple(definition.get("donne_a") or ()), "unite": definition["unite"]}
+    genre = definition.get("genre") or "complexe"
+    if genre == "brut":
+        return genre, {"label": definition["label"]}
+    if genre not in GENRES or definition.get("unite") not in UNITES:
+        return None
+    lu = {"label": definition["label"], "donne_a": tuple(definition.get("donne_a") or ()), "unite": definition["unite"]}
+    if genre == "fini" and definition.get("sans_source"):
+        lu["sans_source"] = True
+    return genre, lu
+
+def _lire_especes(definition) -> dict:
+    """Espèces du pâturage, avec les items choisis par les administrateurs ({ espèce : [item brut…] })."""
+    choix = definition if isinstance(definition, dict) else {}
+    especes = {}
+    for cle, info in ESPECES_BASE.items():
+        items = tuple(i for i in choix.get(cle) or () if i in ITEMS_BRUTS)
+        especes[cle] = {**info, "items": items or info["items"]}
+    return especes
 
 def _lire_definition(definition: dict) -> dict:
     """Définition d'un bâtiment relue du JSON : listes en tuples, recettes en dictionnaires d'entiers."""
@@ -442,20 +473,21 @@ def _lire_definition(definition: dict) -> dict:
 
 def appliquer_reglages(lignes, reglages, items=()) -> None:
     """Bâtiments ajoutés, modifiés ou retirés (lignes de scorecataloguebatiments : type, definition JSON, supprime),
-    taux (scorereglages : cle, valeur) et items complexes (scorecatalogueitems : item, definition JSON) appliqués aux
+    taux (scorereglages : cle, valeur) et items bruts, finis et complexes (scorecatalogueitems : item, definition JSON) appliqués aux
     valeurs de base. Les monuments retenus sont ajoutés ensuite (enregistrer_monuments). Un nouveau dictionnaire
     remplace l'ancien d'un coup, comme pour les monuments."""
     import json
-    global BATIMENTS, ITEMS_COMPLEXES
-    complexes = dict(ITEMS_COMPLEXES_BASE)
+    global BATIMENTS, ITEMS_BRUTS, ITEMS_FINIS, ITEMS_COMPLEXES, ESPECES
+    connus = {"brut": dict(ITEMS_BRUTS_BASE), "fini": dict(ITEMS_FINIS_BASE), "complexe": dict(ITEMS_COMPLEXES_BASE)}
     for ligne in items:
         try:
-            definition = lire_item_complexe(json.loads(ligne.definition or "{}"))
+            lu = lire_item(json.loads(ligne.definition or "{}"))
         except (TypeError, ValueError):
-            definition = None
-        if definition:
-            complexes[ligne.item] = definition
-    ITEMS_COMPLEXES = complexes
+            lu = None
+        if lu:
+            genre, definition = lu
+            connus[genre][ligne.item] = definition["label"] if genre == "brut" else definition
+    ITEMS_BRUTS, ITEMS_FINIS, ITEMS_COMPLEXES = connus["brut"], connus["fini"], connus["complexe"]
     batiments = dict(BATIMENTS_BASE)
     for ligne in lignes:
         if ligne.supprime:
@@ -467,6 +499,7 @@ def appliquer_reglages(lignes, reglages, items=()) -> None:
             continue
         if isinstance(definition, dict) and definition.get("label") and definition.get("categorie") in CATEGORIES:
             batiments[ligne.type] = _lire_definition(definition)
+    ESPECES = _lire_especes((batiments.get("paturage") or {}).get("especes"))
     valeurs = dict(REGLAGES_BASE)
     for reglage in reglages:
         if reglage.cle in REGLAGES:

@@ -1063,9 +1063,9 @@ class ScoreCatalogueBatiments(SQLModel, table=True):
     updated_at: dt.datetime = Field(default_factory=dt.datetime.now)
 
 class ScoreCatalogueItems(SQLModel, table=True):
-    # Item complexe ajouté ou modifié par un administrateur (catalogue.ITEMS_COMPLEXES ; score_rp/admin.py)
+    # Item brut, fini ou complexe ajouté ou modifié par un administrateur (catalogue.ITEMS_* ; score_rp/admin.py)
     item: str = Field(primary_key=True)                  # clé : « festin »
-    definition: str = Field(default="{}")                # JSON : label, recette { item fini: nombre }, donne_a, unite
+    definition: str = Field(default="{}")                # JSON : genre (absent : complexe), label, donne_a, unite, sans_source
     updated_by: int | None = Field(default=None, foreign_key="users.id")
     updated_at: dt.datetime = Field(default_factory=dt.datetime.now)
 

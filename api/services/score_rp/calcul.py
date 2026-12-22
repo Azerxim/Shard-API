@@ -611,6 +611,11 @@ def calculer(etat: Etat) -> dict:
             sortie["emplacements"] = cat.emplacements(b.type)
         sortie_batiments[b.id] = sortie
 
+    # Des travailleurs sans logements : aucun habitant, pas moins. Borné ville par ville, avant les réseaux et la
+    # civilisation : une ville d'ateliers ne retire rien aux autres
+    for total in villes.values():
+        total["UC"] = max(0, total["UC"])
+
     # --- 6. Groupes et plafond des soldats ---
     membres: dict[int, list[int]] = {}
     for ville_id, racine in composante.items():
@@ -630,7 +635,7 @@ def calculer(etat: Etat) -> dict:
             if autre != racine and ensemble[autre] == ensemble[racine]:
                 _ajouter_total(partages, propres[autre], cat.PART_PARTAGEE_OCCUPEE)
         _ajouter_total(effectif, partages)
-        plafond = max(0.0, cat.PLAFOND_SOLDATS * effectif["UC"])  # des ateliers sans logements : aucun soldat
+        plafond = cat.PLAFOND_SOLDATS * effectif["UC"]
         um_retenues = min(effectif["UM"], plafond)
         ratio_um[racine] = um_retenues / effectif["UM"] if effectif["UM"] else 1.0
         sortie_groupes.append({
