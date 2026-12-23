@@ -78,6 +78,8 @@ def publier(db: Session, user, body: dict) -> dict:
         raise HTTPException(status_code=400, detail="L'annonce cherche ou offre un item")
     if cat.genre_item(body.get("item")) is None:
         raise HTTPException(status_code=400, detail="Choisissez un item de l'inventaire")
+    if not cat.item_actif(body["item"]):
+        raise HTTPException(status_code=400, detail=f"{service.label_item(body['item'])} n'est pas disponible pour le moment")
     nombre = body.get("nombre")
     if not isinstance(nombre, int) or not 1 <= nombre <= NOMBRE_MAX:
         raise HTTPException(status_code=400, detail=f"Le nombre va de 1 à {NOMBRE_MAX}")

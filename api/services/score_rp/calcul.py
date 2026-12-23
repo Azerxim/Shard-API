@@ -296,6 +296,7 @@ class _Unite:
     degrade: bool = False
     alerte: bool = False
     prise: str | None = None       # None : libre ; sinon « production », « reception » ou « cession »
+    preneur: tuple | None = None   # ("batiment", id) ou ("cession", id) qui l'a pris
 
 class _Inventaire:
     """Tous les items produits, ville par ville. Une demande faite depuis une ville prend un item libre de son réseau
@@ -328,7 +329,7 @@ class _Inventaire:
                     candidats.append((niveau == 2, unite.degrade, unite.alerte, niveau, rang, unite))
         return sorted(candidats, key=lambda c: c[:5])
 
-    def prendre(self, besoins: dict[str, int], ville: int, usage: str) -> list[tuple[_Unite, bool]] | None:
+    def prendre(self, besoins: dict[str, int], ville: int, usage: str, preneur: tuple) -> list[tuple[_Unite, bool]] | None:
         """Prend d'un coup les items de `besoins` ({ ingrédient: nombre }, « a|b » au choix) pour une demande faite
         depuis `ville`, ou rien s'il en manque un. Renvoie [(item pris, passé par une connexion en alerte)]."""
         choisis = []
@@ -339,7 +340,7 @@ class _Inventaire:
                 return None
             choisis += [(c[5], c[0] or c[5].alerte) for c in candidats[:nombre]]
         for unite, _ in choisis:
-            unite.prise = usage
+            unite.prise, unite.preneur = usage, preneur
         return choisis
 
     def suspendu(self, besoins: dict[str, int], ville: int) -> bool:
@@ -524,7 +525,7 @@ def calculer(etat: Etat) -> dict:
             servies, alerte = 0, False
             if lien is not None:
                 for _ in range(c.nombre):
-                    pris = inventaire.prendre({c.item: 1}, c.cedant_ville_id, "cession")
+                    pris = inventaire.prendre({c.item: 1}, c.cedant_ville_id, "cession", ("cession", c.id))
                     if pris is None:
                         break
                     unite, par_alerte = pris[0]
@@ -546,7 +547,7 @@ def calculer(etat: Etat) -> dict:
                 continue
             fait, alerte = 0, False
             for _ in range(quantite):
-                pris = inventaire.prendre(besoins, bonus.ville_id, "production")
+                pris = inventaire.prendre(besoins, bonus.ville_id, "production", ("batiment", bonus.id))
                 if pris is None:
                     break
                 par_alerte = any(a for _, a in pris)
@@ -564,7 +565,7 @@ def calculer(etat: Etat) -> dict:
             if etage(r.item) != niveau:
                 continue
             receveur = actifs[r.receveur_id]
-            pris = inventaire.prendre({r.item: 1}, receveur.ville_id, "reception")
+            pris = inventaire.prendre({r.item: 1}, receveur.ville_id, "reception", ("batiment", receveur.id))
             if pris is None:
                 etats_receptions[r.id] = {"receveur_id": receveur.id, "item": r.item, "points": 0,
                                           "statut": _statut(0, 1, False, inventaire.suspendu({r.item: 1}, receveur.ville_id))}
@@ -648,7 +649,13 @@ def calculer(etat: Etat) -> dict:
 
     # --- 7. Inventaire de chaque réseau ---
     reseaux: dict[int, dict[str, dict]] = {racine: {} for racine in membres}
+    # D'où vient et où va chaque item : { réseau: { item: { "de" | "vers": { ("batiment" | "cession", id): nombre } } } }
+    mouvements: dict[int, dict[str, dict]] = {racine: {} for racine in membres}
     for unite in inventaire.unites:
+        trajet = mouvements[composante[unite.ville_id]].setdefault(unite.item, {"de": {}, "vers": {}})
+        trajet["de"][unite.origine] = trajet["de"].get(unite.origine, 0) + 1
+        if unite.preneur is not None:
+            trajet["vers"][unite.preneur] = trajet["vers"].get(unite.preneur, 0) + 1
         compte = reseaux[composante[unite.ville_id]].setdefault(
             unite.item, {"produit": 0, "achete": 0, "pris": 0, "cede": 0, "libre": 0})
         compte["achete" if unite.origine[0] == "cession" else "produit"] += 1
@@ -669,12 +676,44 @@ def calculer(etat: Etat) -> dict:
         "groupes": sortie_groupes,
         "civilisations": {civ_id: _sortie(total) for civ_id, total in civilisations.items()},
         "inventaire": sortie_inventaire,
+        "mouvements": mouvements,
         "connexions": {c.id: {"valide": c.id in valides,
                               "relie": c.id in valides and c.etat in ("ouverte", "occupee")} for c in etat.connexions},
         "commerce": commerce,
         "anomalies": anomalies,
     }
 
+
+def items_manquants(etat: Etat, resultat: dict) -> dict[int, dict[str, int]]:
+    """{ id de bâtiment: { ingrédient (« a|b » au choix): nombre } } : ce qu'il faudrait ajouter à l'inventaire pour
+    servir les productions et les réceptions qui ne le sont pas. Ce qui est libre dans le réseau est compté une seule
+    fois, dans l'ordre des déclarations."""
+    reseau_de = {ville: r["reseau"] for r in resultat["inventaire"] for ville in r["villes"]}
+    libres = {r["reseau"]: {item: compte["libre"] for item, compte in r["items"].items()} for r in resultat["inventaire"]}
+    types = {b.id: b for b in etat.batiments}
+    manquants: dict[int, dict[str, int]] = {}
+
+    def demander(batiment_id: int, besoins: dict[str, int]):
+        reste = libres[reseau_de[types[batiment_id].ville_id]]
+        for ingredient, nombre in besoins.items():
+            for item in cat.alternatives(ingredient):
+                pris = min(nombre, reste.get(item, 0))
+                reste[item] = reste.get(item, 0) - pris
+                nombre -= pris
+            if nombre > 0:
+                lignes = manquants.setdefault(batiment_id, {})
+                lignes[ingredient] = lignes.get(ingredient, 0) + nombre
+
+    for p in sorted(etat.productions, key=lambda p: p.id):
+        detail = resultat["productions"].get(p.id)
+        if detail and detail["produits"] < detail["quantite"]:
+            reste = detail["quantite"] - detail["produits"]
+            demander(p.batiment_id, {i: n * reste for i, n in cat.entrees(types[p.batiment_id].type, p.item).items()})
+    for r in sorted(etat.receptions, key=lambda r: r.id):
+        detail = resultat["receptions"].get(r.id)
+        if detail and detail["statut"] in NON_SERVIES:
+            demander(r.receveur_id, {r.item: 1})
+    return manquants
 
 def _cle_anomalie(anomalie: dict) -> tuple:
     return (anomalie["code"], anomalie.get("batiment_id"), anomalie.get("production_id"), anomalie.get("reception_id"),

@@ -43,6 +43,7 @@ from .routes.abonnements import router as abonnements_router
 from .routes.annonces import router as annonces_router
 from .routes.contrats import router as contrats_router
 from .routes.ventes import router as ventes_router
+from .routes.plan_du_site import router as plan_du_site_router
 
 
 ################# App Initialization #################
@@ -189,6 +190,7 @@ app.include_router(abonnements_router)
 app.include_router(annonces_router)
 app.include_router(contrats_router)
 app.include_router(ventes_router)
+app.include_router(plan_du_site_router)
 
 ################# 404 Handler #################
 

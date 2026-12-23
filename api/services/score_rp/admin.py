@@ -16,6 +16,9 @@ Administration du catalogue du score RP : page « Bâtiments du score RP », ré
   nomme (catalogue.types_requis), ne se supprime pas ; un item du code, produit par un bâtiment, pris par une
   recette ou déclaré dans une ville non plus ; son genre ne change pas. Baisser un taux ne supprime rien : ce qui dépasse devient une anomalie du calcul ou une demande qui
   manque d'items.
+- Un bâtiment ou un item se désactive et s'active à volonté (scorecatalogueinactifs) : désactivé, il n'est plus proposé
+  aux joueurs, mais ce qui est déjà déclaré dans les villes reste et compte. Ce qu'un administrateur ajoute commence
+  désactivé. Une source ou un atelier actif sans rien d'actif à produire n'est pas proposé non plus (catalogue.disponible).
 - Après chaque changement, le catalogue est relu et les civilisations qui ont ce type sont recalculées (population,
   armée, religions).
 """
@@ -92,6 +95,8 @@ def catalogue_admin(db: Session) -> dict:
             "modifie": cle in lignes and cle in cat.BATIMENTS_BASE,
             "declares": declares.get(cle, 0),
             "requis": cle in requis,
+            "actif": cle not in cat.BATIMENTS_INACTIFS,
+            "disponible": cat.disponible(cle),
             "champs": list(info.get("champs") or ()),
         })
     retires = [{**_definition_publique(cle, cat.BATIMENTS_BASE[cle]), "declares": declares.get(cle, 0)}
@@ -103,7 +108,8 @@ def catalogue_admin(db: Session) -> dict:
     def suivi(cle: str) -> dict:
         origine = "code" if cle in ITEMS_BASE else "ajoute"
         return {"item": cle, "origine": origine, "modifie": origine == "code" and cle in regles,
-                "produit_par": _producteurs(cle), "ingredient_de": _consommateurs(cle), "utilise": utilises.get(cle, 0)}
+                "produit_par": _producteurs(cle), "ingredient_de": _consommateurs(cle), "utilise": utilises.get(cle, 0),
+                "actif": cat.item_actif(cle)}
 
     def recevable(cle: str, info: dict) -> dict:
         return {**suivi(cle), "label": info["label"], "donne_a": list(info["donne_a"]), "unite": info["unite"], "points": cat.valeur_item(cle)}
@@ -280,6 +286,24 @@ def _recalculer(db: Session, types: set[str]):
 
 #region Modifications
 
+def _marquer(db: Session, user, genre: str, cle: str, actif: bool):
+    ligne = db.get(models.ScoreCatalogueInactifs, (genre, cle))
+    if actif and ligne:
+        db.delete(ligne)
+    elif not actif and not ligne:
+        db.add(models.ScoreCatalogueInactifs(genre=genre, cle=cle, updated_by=user.id))
+    db.commit()
+
+def activer(db: Session, user, genre: str, cle: str, actif: bool) -> dict:
+    """Propose (ou ne propose plus) un bâtiment ou un item aux joueurs. Aucun score ne change."""
+    service.rafraichir_catalogue(db)
+    if genre == "batiment" and (cle not in cat.BATIMENTS or cle.startswith(cat.PREFIXE_MONUMENT)):
+        raise HTTPException(status_code=404, detail="Ce type de bâtiment n'existe pas")
+    if genre == "item" and cat.genre_item(cle) is None:
+        raise HTTPException(status_code=404, detail="Cet item n'existe pas")
+    _marquer(db, user, genre, cle, actif)
+    return catalogue_admin(db)
+
 def creer_type(db: Session, user, body: dict) -> dict:
     service.rafraichir_catalogue(db)
     cle = body.get("type")
@@ -291,6 +315,7 @@ def creer_type(db: Session, user, body: dict) -> dict:
     if categorie not in CATEGORIES_CREABLES:
         raise HTTPException(status_code=400, detail="Choisissez une catégorie")
     _enregistrer(db, user, cle, _definition(body, categorie, None))
+    _marquer(db, user, "batiment", cle, actif=False)
     return catalogue_admin(db)
 
 def modifier_type(db: Session, user, cle: str, body: dict) -> dict:
@@ -320,6 +345,7 @@ def supprimer_type(db: Session, user, cle: str) -> dict:
         if ligne:
             db.delete(ligne)
             db.commit()
+        _marquer(db, user, "batiment", cle, actif=True)  # rien à garder d'un type disparu
     return catalogue_admin(db)
 
 def retablir_type(db: Session, user, cle: str) -> dict:
@@ -381,6 +407,8 @@ def enregistrer_item(db: Session, user, cle: str, body: dict, creation: bool) ->
     ligne.updated_by, ligne.updated_at = user.id, dt.datetime.now()
     db.add(ligne)
     db.commit()
+    if creation:
+        _marquer(db, user, "item", cle, actif=False)
     _recalculer(db, touches)
     return catalogue_admin(db)
 
@@ -402,6 +430,7 @@ def supprimer_item(db: Session, user, cle: str) -> dict:
     if ligne:
         db.delete(ligne)
         db.commit()
+    _marquer(db, user, "item", cle, actif=True)
     return catalogue_admin(db)
 
 def retablir_item(db: Session, user, cle: str) -> dict:

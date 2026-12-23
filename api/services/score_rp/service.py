@@ -58,6 +58,8 @@ Effets sur le reste du site (lot 5) — le score remplace l'ancien comptage des 
 import datetime as dt
 import json
 import math
+from dataclasses import replace
+from types import SimpleNamespace
 
 from fastapi import HTTPException
 from sqlmodel import Session, select, col
@@ -66,7 +68,7 @@ from ...db import models
 from .. import crud, crud_historique, crud_nettoyage, crud_notifications, temporalite
 from ..crud_conflits import can_manage_entity, is_moderateur
 from . import catalogue as cat, conseils
-from .calcul import Batiment, Cession, Connexion, Etat, Production, Reception, calculer, etage, manques, nouvelles_anomalies
+from .calcul import Batiment, Cession, Connexion, Etat, Production, Reception, calculer, etage, items_manquants, manques, nouvelles_anomalies
 
 NOM_MAX = 100
 ANIMAUX_MAX = 10000
@@ -130,9 +132,26 @@ def rafraichir_catalogue(db: Session) -> None:
     """Relit dans le catalogue, avant un calcul ou une lecture, les réglages des administrateurs (bâtiments, taux et
     items complexes, score_rp/admin.py) puis les monuments retenus (score_rp/monuments.py)."""
     cat.appliquer_reglages(db.exec(select(models.ScoreCatalogueBatiments)).all(), db.exec(select(models.ScoreReglages)).all(),
-                           db.exec(select(models.ScoreCatalogueItems)).all())
+                           db.exec(select(models.ScoreCatalogueItems)).all(), db.exec(select(models.ScoreCatalogueInactifs)).all())
     M = models.ScoreMonuments
     cat.enregistrer_monuments(db.exec(select(M).where(M.status == "retenu").order_by(M.id)).all())
+
+def catalogue_joueurs(db: Session) -> dict:
+    """Le catalogue public : sans ce qui est désactivé, sauf ce que des villes ont encore."""
+    batiments = db.exec(select(models.ScoreBatiments)).all()
+    utilises = {*db.exec(select(models.ScoreProductions.item)).all(), *db.exec(select(models.ScoreReceptions.item)).all(),
+                *(c.item for c in cessions_en_cours(db))}
+    choisies = set(db.exec(select(models.ScoreProductions.batiment_id)).all())
+    for b in batiments:
+        if cat.produit_sans_source(b.type):
+            utilises.add(cat.item_fini(b.type))
+        elif b.id not in choisies:
+            utilises.add(_item_source(b.type, lire_animaux(b.animaux)))
+    return cat.catalogue_public({b.type for b in batiments}, utilises)
+
+def _item_source(type_: str, animaux: dict) -> str | None:
+    """Ce que produit une source sans choix déclaré : le premier de ses items (calcul.py)."""
+    return next(iter(cat.items_bruts_produits(type_, animaux)), None)
 
 def charger(db: Session, civilisationID: int, avec=()):
     """(etat, villes, batiments) d'une civilisation (et des civilisations `avec`, pour vérifier une connexion entre
@@ -325,6 +344,42 @@ def _inventaire_infos(reseau: dict, villes: dict) -> dict:
                   for item, compte in reseau["items"].items()],
     }
 
+def _manque_infos(besoins: dict[str, int]) -> list[dict]:
+    return [{"ingredient": i, "label": cat.label_ingredient(i), "nombre": n} for i, n in besoins.items()]
+
+def _inventaire_detaille(db: Session, resultat: dict, reseau: dict, villes: dict, batiments: dict, manquants: dict) -> dict:
+    """L'inventaire d'un réseau avec, pour chaque item, ce qui le fournit (`de`), ce qui le prend (`vers`) et ce qui en
+    manque ; un item demandé que rien ne produit y figure aussi."""
+    infos = _inventaire_infos(reseau, villes)
+    manque = {}
+    for batimentID, besoins in manquants.items():
+        if batiments[batimentID].ville_id in reseau["villes"]:
+            for ingredient, n in besoins.items():
+                item = cat.alternatives(ingredient)[0]
+                manque[item] = manque.get(item, 0) + n
+    presents = {i["item"] for i in infos["items"]}
+    infos["items"] += [{"item": item, "label": label_item(item), "etage": etage(item), "produit": 0, "achete": 0, "pris": 0, "cede": 0, "libre": 0}
+                       for item in manque if item not in presents]
+
+    def bout(cle: tuple, nombre: int, achat: bool) -> dict:
+        genre, ident = cle
+        if genre == "batiment":
+            b = batiments[ident]
+            return {"genre": genre, "id": ident, "nom": b.nom, "type": b.type, "label": label_batiment(b),
+                    "ville": villes[b.ville_id].title, "nombre": nombre}
+        cession = db.get(models.ScoreCessions, ident)
+        autre = crud.get_civilisation_by_id(db, cession.cedant_id if achat else cession.acheteur_id) if cession else None
+        return {"genre": genre, "id": ident, "nom": autre.title if autre else "Une civilisation", "nombre": nombre}
+
+    trajets = resultat["mouvements"].get(reseau["reseau"], {})
+    for infos_item in infos["items"]:
+        trajet = trajets.get(infos_item["item"], {"de": {}, "vers": {}})
+        infos_item["manque"] = manque.get(infos_item["item"], 0)
+        infos_item["sans_source"] = bool((cat.ITEMS_FINIS.get(infos_item["item"]) or {}).get("sans_source"))
+        infos_item["de"] = [bout(cle, n, True) for cle, n in trajet["de"].items()]
+        infos_item["vers"] = [bout(cle, n, False) for cle, n in trajet["vers"].items()]
+    return infos
+
 def _alertes(resultat: dict, etat: Etat, batiments: dict, ids: set[int]) -> list[dict]:
     """Productions, réceptions et cessions des bâtiments `ids` qui ne sont pas servies normalement."""
     alertes = []
@@ -375,7 +430,10 @@ def score_ville(db: Session, user, villeID: int) -> dict:
     if details:
         # Inventaire du réseau de la ville (toutes les villes reliées partagent le même)
         reseau = next(r for r in resultat["inventaire"] if villeID in r["villes"])
-        donnees["inventaire"] = _inventaire_infos(reseau, villes)
+        manquants = items_manquants(etat, resultat)
+        donnees["inventaire"] = _inventaire_detaille(db, resultat, reseau, villes, batiments, manquants)
+        for infos in donnees["batiments"]:
+            infos["manque"] = _manque_infos(manquants.get(infos["id"], {}))
         donnees["alertes"] = _alertes(resultat, etat, batiments, {b.id for b in batiments.values() if b.ville_id == villeID})
         donnees["conseils"] = conseils.conseils(villeID, resultat, etat, batiments)
     return donnees
@@ -517,18 +575,21 @@ def _champ(cle: str, label: str, avant, apres) -> dict:
 def _compte_items(besoins: dict[str, int]) -> str:
     return ", ".join(f"{n} × {cat.label_ingredient(item)}" for item, n in besoins.items() if n > 0)
 
-def _message_manque(db: Session, perte: dict, etat: Etat, resultat: dict) -> str:
-    """« Forge du Val : il manque 1 × Minerai dans l'inventaire » (ou « … dans une ville coupée »)."""
+def _message_manque(db: Session, perte: dict, etat: Etat, resultat: dict, nouveau=None) -> str:
+    """« Forge du Val : il manque 1 × Minerai dans l'inventaire » (ou « … dans une ville coupée »). `nouveau` : bâtiment simulé, absent de la base."""
+    def batiment(batimentID):
+        return nouveau if nouveau and nouveau.id == batimentID else db.get(models.ScoreBatiments, batimentID)
+
     genre, ident = perte["genre"], perte["id"]
     detail = resultat[genre][ident]
     if genre == "productions":
         production = next(p for p in etat.productions if p.id == ident)
-        b = db.get(models.ScoreBatiments, production.batiment_id)
+        b = batiment(production.batiment_id)
         besoins = {item: n * (detail["quantite"] - detail["produits"]) for item, n in cat.entrees(b.type, production.item).items()} if b else {}
         qui = f"« {b.nom} »" if b else "Une production"
     elif genre == "receptions":
         reception = next(r for r in etat.receptions if r.id == ident)
-        b = db.get(models.ScoreBatiments, reception.receveur_id)
+        b = batiment(reception.receveur_id)
         besoins = {reception.item: 1}
         qui = f"« {b.nom} »" if b else "Une réception"
     else:
@@ -540,6 +601,15 @@ def _message_manque(db: Session, perte: dict, etat: Etat, resultat: dict) -> str
         qui = f"La cession à {acheteur.title if acheteur else 'une civilisation'}"
     ou = "dans une ville coupée de son réseau" if detail["statut"] == "suspendue" else "dans l'inventaire"
     return f"{qui} : il manque {_compte_items(besoins) or 'des items'} {ou}."
+
+def _refus(db: Session, avant: dict, apres: dict, etat: Etat, visees: set, cessions: bool = True, nouveau=None) -> str | None:
+    """Pourquoi une modification est refusée (voir _appliquer), ou None."""
+    nouvelles = nouvelles_anomalies(avant, apres)
+    if nouvelles:
+        return " ".join(dict.fromkeys(a["message"] for a in nouvelles))
+    pertes = [p for p in manques(avant, apres)
+              if (p["genre"], p["id"]) in visees or (cessions and p["genre"] == "cessions")]
+    return " ".join(dict.fromkeys(_message_manque(db, p, etat, apres, nouveau) for p in pertes)) or None
 
 def _appliquer(db: Session, civilisationID: int, modification, avec=(), declarees=None, cessions: bool = True):
     """Applique `modification()` dans la session, refuse si elle crée une anomalie ou si l'inventaire ne suffit pas,
@@ -557,16 +627,9 @@ def _appliquer(db: Session, civilisationID: int, modification, avec=(), declaree
         db.flush()
         etat = charger(db, civilisationID, avec)[0]
         apres = calculer(etat)
-        nouvelles = nouvelles_anomalies(avant, apres)
-        if nouvelles:
-            messages = list(dict.fromkeys(a["message"] for a in nouvelles))
-            raise HTTPException(status_code=400, detail=" ".join(messages))
-        visees = declarees() if declarees else set()
-        pertes = [p for p in manques(avant, apres)
-                  if (p["genre"], p["id"]) in visees or (cessions and p["genre"] == "cessions")]
-        if pertes:
-            messages = list(dict.fromkeys(_message_manque(db, p, etat, apres) for p in pertes))
-            raise HTTPException(status_code=400, detail=" ".join(messages))
+        refus = _refus(db, avant, apres, etat, declarees() if declarees else set(), cessions)
+        if refus:
+            raise HTTPException(status_code=400, detail=refus)
         db.commit()
     except Exception:
         db.rollback()
@@ -605,6 +668,10 @@ def _elaguer_choix(db: Session, paturage: models.ScoreBatiments):
         if ligne.item not in produits:
             db.delete(ligne)
 
+def _exiger_disponible(type_: str):
+    if not cat.disponible(type_):
+        raise HTTPException(status_code=400, detail="Ce bâtiment n'est pas disponible pour le moment")
+
 def creer_batiment(db: Session, user, body: dict) -> dict:
     ville = crud.get_ville_by_id(db, body.get("ville_id") or 0)
     if not ville:
@@ -613,6 +680,7 @@ def creer_batiment(db: Session, user, body: dict) -> dict:
     type_ = body.get("type")
     if not cat.batiment(type_):
         raise HTTPException(status_code=400, detail="Choisissez un type de bâtiment de la liste")
+    _exiger_disponible(type_)
     batiment = models.ScoreBatiments(
         ville_id=ville.id, type=type_, nom=_nom(body.get("nom"), type_), **_champs(db, type_, body),
         interieur_remparts=bool(body.get("interieur_remparts")) if body.get("interieur_remparts") is not None else None,
@@ -620,13 +688,19 @@ def creer_batiment(db: Session, user, body: dict) -> dict:
         created_by=user.id,
     )
 
+    # Ce qu'il produit ou reçoit, facultatif, s'enregistre avec lui : tout ou rien
+    productions, receptions = _demandes(type_, lire_animaux(batiment.animaux), body)
+
     def ajouter():
         db.add(batiment)
+        db.flush()
+        _remplacer(db, batiment.id, productions, receptions)
         return batiment
 
-    _appliquer(db, ville.civilisation_id, ajouter)
+    _appliquer(db, ville.civilisation_id, ajouter, declarees=lambda: _declarees(db, batiment.id, productions, receptions))
     db.refresh(batiment)
-    _noter(db, user, ville.id, [_champ(f"batiment-{batiment.id}", f"Bâtiment « {batiment.nom} »", None, description(db, batiment))])
+    _noter(db, user, ville.id, [_champ(f"batiment-{batiment.id}", f"Bâtiment « {batiment.nom} »", None, description(db, batiment)),
+                                *_champs_demandes(batiment, (None, None), _textes_demandes(db, batiment.id))])
     _changement_exploitant(db, user, batiment, ville, None)
     return score_ville(db, user, ville.id)
 
@@ -643,6 +717,9 @@ def modifier_batiment(db: Session, user, batimentID: int, body: dict) -> dict:
     avant_commerce = batiment.commerce_id
     commerceID = _commerce_exploitant(db, user, batiment.type, body["commerce_id"], avant_commerce) if "commerce_id" in body else avant_commerce
 
+    productions, receptions = _demandes(batiment.type, lire_animaux(valeurs["animaux"]), body, _actuels(db, batiment))
+    avant_demandes = _textes_demandes(db, batiment.id)
+
     def modifier():
         batiment.nom, batiment.commerce_id = nom, commerceID
         batiment.religion_id, batiment.animaux = valeurs["religion_id"], valeurs["animaux"]
@@ -653,13 +730,15 @@ def modifier_batiment(db: Session, user, batimentID: int, body: dict) -> dict:
         db.flush()
         if batiment.type == "paturage":
             _elaguer_choix(db, batiment)
+        _remplacer(db, batiment.id, productions, receptions)
 
-    _appliquer(db, ville.civilisation_id, modifier)
+    _appliquer(db, ville.civilisation_id, modifier, declarees=lambda: _declarees(db, batiment.id, productions, receptions))
     db.refresh(batiment)
     apres_texte = description(db, batiment)
     champs = [_champ(f"batiment-{batiment.id}", f"Bâtiment « {batiment.nom} »", avant_texte, apres_texte)]
     if nom != avant_nom:
         champs.append(_champ(f"nom-{batiment.id}", f"Nom du bâtiment « {batiment.nom} »", avant_nom, nom))
+    champs += _champs_demandes(batiment, avant_demandes, _textes_demandes(db, batiment.id))
     _noter(db, user, ville.id, champs)
     _changement_exploitant(db, user, batiment, ville, avant_commerce)
     return score_ville(db, user, ville.id)
@@ -737,20 +816,15 @@ def supprimer_batiment(db: Session, user, batimentID: int) -> dict:
 def _production_texte(lignes) -> str | None:
     return ", ".join(f"{l.quantite} × {label_item(l.item)}" for l in lignes) or None
 
-def definir_production(db: Session, user, batimentID: int, body: dict) -> dict:
-    """Atelier : { productions: { item: quantité } } (PRODUCTION_MAX items en tout ; 0 ou absent : il ne le produit
-    pas) ; source : { item } (le type d'item brut qu'elle produit, parmi les possibles). Refusé si l'inventaire ne suffit
-    pas."""
-    batiment, ville = _require_batiment(db, user, batimentID)
-    info = cat.batiment(batiment.type) or {}
-    anciennes = _productions_de(db, batiment.id)
-    avant = _production_texte(anciennes)
+def _productions_voulues(type_: str, animaux: dict, body: dict) -> dict[str, int]:
+    """{ item: quantité } demandé par `productions` (atelier) ou `item` (source), vérifié."""
+    info = cat.batiment(type_) or {}
     if info.get("categorie") == "bonus":
-        maximum = cat.production_max(batiment.type)
+        maximum = cat.production_max(type_)
         demandees = body.get("productions")
         if not isinstance(demandees, dict):
             raise HTTPException(status_code=400, detail="Indiquez ce que produit l'atelier, recette par recette")
-        recettes = cat.recettes(batiment.type)
+        recettes = cat.recettes(type_)
         voulues = {}
         for item, nombre in demandees.items():
             if item not in recettes:
@@ -761,66 +835,204 @@ def definir_production(db: Session, user, batimentID: int, body: dict) -> dict:
                 voulues[item] = nombre
         if sum(voulues.values()) > maximum:
             raise HTTPException(status_code=400, detail=f"{info['label']} produit au plus {maximum} items en tout")
-    elif info.get("categorie") == "source":
-        produits = cat.items_bruts_produits(batiment.type, lire_animaux(batiment.animaux))
+        return voulues
+    if info.get("categorie") == "source":
+        produits = cat.items_bruts_produits(type_, animaux)
         item = body.get("item")
         if item not in produits:
             raise HTTPException(status_code=400, detail=f"{info['label']} produit l'un de ces items : "
                                 + ", ".join(label_item(i) for i in produits))
-        voulues = {item: cat.places_source(batiment.type, lire_animaux(batiment.animaux))}
-    else:
-        raise HTTPException(status_code=400, detail="Seuls une source et un atelier déclarent ce qu'ils produisent")
+        return {item: cat.places_source(type_, animaux)}
+    raise HTTPException(status_code=400, detail="Seuls une source et un atelier déclarent ce qu'ils produisent")
 
-    def remplacer():
-        # Une ligne qui reste garde son ancienneté (l'ordre de service)
-        for ligne in anciennes:
-            if ligne.item in voulues:
-                ligne.quantite, ligne.updated_at = voulues.pop(ligne.item), dt.datetime.now()
+def _receptions_voulues(type_: str, items) -> list[str]:
+    """Items reçus demandés, vérifiés : finis ou complexes, de ceux que ce bâtiment reçoit, ses emplacements au plus."""
+    label = (cat.batiment(type_) or {}).get("label", type_)
+    if type_ not in cat.receveurs():
+        raise HTTPException(status_code=400, detail=f"{label} ne reçoit pas d'items")
+    if not isinstance(items, list) or any(not isinstance(i, str) for i in items):
+        raise HTTPException(status_code=400, detail="Liste d'items invalide")
+    place = cat.emplacements(type_)
+    if len(items) > place:
+        raise HTTPException(status_code=400, detail=f"{label} reçoit au plus {place} item{'s' if place > 1 else ''}")
+    for item in items:
+        info = cat.item(item)
+        if info is None or type_ not in info["donne_a"]:
+            raise HTTPException(status_code=400, detail=f"{label_item(item)} ne se donne pas à : {label}")
+    return list(items)
+
+def _actuels(db: Session, batiment: models.ScoreBatiments) -> tuple[dict, list]:
+    """(productions, items reçus) déjà déclarés : un item désactivé depuis se garde, sans pouvoir augmenter."""
+    productions = {p.item: p.quantite for p in _productions_de(db, batiment.id)}
+    if not productions and (item := _item_source(batiment.type, lire_animaux(batiment.animaux))):
+        productions = {item: cat.TAUX_MAX}
+    return productions, [r.item for r in _receptions_de(db, batiment.id)]
+
+def _verifier_actifs(type_: str, productions: dict | None, receptions: list | None, actuels: tuple[dict, list]):
+    source = (cat.batiment(type_) or {}).get("categorie") == "source"
+    for item, nombre in (productions or {}).items():
+        ouvert = cat.item_actif(item) if source else cat.recette_active(type_, item)
+        if not ouvert and (item not in actuels[0] or (not source and nombre > actuels[0][item])):
+            raise HTTPException(status_code=400, detail=f"{label_item(item)} : production indisponible pour le moment")
+    for item in set(receptions or ()):
+        if not cat.item_actif(item) and receptions.count(item) > actuels[1].count(item):
+            raise HTTPException(status_code=400, detail=f"{label_item(item)} n'est pas disponible pour le moment")
+
+def _demandes(type_: str, animaux: dict, body: dict, actuels: tuple[dict, list] = ({}, [])) -> tuple[dict | None, list | None]:
+    """(productions, réceptions) que `body` déclare ; None : il n'en parle pas. actuels : celles du bâtiment modifié."""
+    productions = _productions_voulues(type_, animaux, body) if body.get("productions") is not None or body.get("item") is not None else None
+    receptions = _receptions_voulues(type_, body["items"]) if body.get("items") is not None else None
+    possibles = cat.items_bruts_produits(type_, animaux)
+    if productions is None and possibles and not any(i in possibles for i in actuels[0]) and not cat.item_actif(possibles[0]):
+        # Source sans choix : elle prendrait son premier item, désactivé ; elle prend le premier qui est ouvert
+        item = next((i for i in possibles if cat.item_actif(i)), possibles[0])
+        productions = {item: cat.places_source(type_, animaux)}
+    _verifier_actifs(type_, productions, receptions, actuels)
+    return productions, receptions
+
+def _remplacer(db: Session, batimentID: int, productions: dict | None, receptions: list | None):
+    # Une ligne qui reste garde son ancienneté (l'ordre de service)
+    if productions is not None:
+        restantes = dict(productions)
+        for ligne in _productions_de(db, batimentID):
+            if ligne.item in restantes:
+                ligne.quantite, ligne.updated_at = restantes.pop(ligne.item), dt.datetime.now()
                 db.add(ligne)
             else:
                 db.delete(ligne)
-        for item, nombre in voulues.items():
-            db.add(models.ScoreProductions(batiment_id=batiment.id, item=item, quantite=nombre))
-
-    _appliquer(db, ville.civilisation_id, remplacer,
-               declarees=lambda: {("productions", l.id) for l in _productions_de(db, batiment.id)})
-    _noter(db, user, ville.id, [_champ(f"production-{batiment.id}", f"Production de « {batiment.nom} »", avant,
-                                       _production_texte(_productions_de(db, batiment.id)))])
-    return score_ville(db, user, ville.id)
-
-def definir_receptions(db: Session, user, batimentID: int, items: list) -> dict:
-    """Items finis ou complexes que reçoit un bâtiment civil, militaire ou religieux (ses emplacements au plus ; le même
-    peut revenir). Refusé si l'inventaire ne suffit pas."""
-    batiment, ville = _require_batiment(db, user, batimentID)
-    if batiment.type not in cat.receveurs():
-        raise HTTPException(status_code=400, detail=f"{label_batiment(batiment)} ne reçoit pas d'items")
-    if not isinstance(items, list) or any(not isinstance(i, str) for i in items):
-        raise HTTPException(status_code=400, detail="Liste d'items invalide")
-    place = cat.emplacements(batiment.type)
-    if len(items) > place:
-        raise HTTPException(status_code=400, detail=f"{label_batiment(batiment)} reçoit au plus {place} item{'s' if place > 1 else ''}")
-    for item in items:
-        info = cat.item(item)
-        if info is None or batiment.type not in info["donne_a"]:
-            raise HTTPException(status_code=400, detail=f"{label_item(item)} ne se donne pas à : {label_batiment(batiment)}")
-    anciennes = _receptions_de(db, batiment.id)
-    avant = ", ".join(label_item(r.item) for r in anciennes) or None
-
-    def remplacer():
-        restants = list(items)
-        for ligne in anciennes:
+        for item, nombre in restantes.items():
+            db.add(models.ScoreProductions(batiment_id=batimentID, item=item, quantite=nombre))
+    if receptions is not None:
+        restants = list(receptions)
+        for ligne in _receptions_de(db, batimentID):
             if ligne.item in restants:
                 restants.remove(ligne.item)
             else:
                 db.delete(ligne)
         for item in restants:
-            db.add(models.ScoreReceptions(receveur_id=batiment.id, item=item))
+            db.add(models.ScoreReceptions(receveur_id=batimentID, item=item))
 
-    _appliquer(db, ville.civilisation_id, remplacer,
-               declarees=lambda: {("receptions", l.id) for l in _receptions_de(db, batiment.id)})
-    _noter(db, user, ville.id, [_champ(f"receptions-{batiment.id}", f"Items reçus par « {batiment.nom} »", avant,
-                                       ", ".join(label_item(r.item) for r in _receptions_de(db, batiment.id)) or None)])
+def _declarees(db: Session, batimentID: int, productions, receptions) -> set[tuple]:
+    visees = {("productions", l.id) for l in _productions_de(db, batimentID)} if productions is not None else set()
+    return visees | ({("receptions", l.id) for l in _receptions_de(db, batimentID)} if receptions is not None else set())
+
+def _textes_demandes(db: Session, batimentID: int) -> tuple[str | None, str | None]:
+    return (_production_texte(_productions_de(db, batimentID)),
+            ", ".join(label_item(r.item) for r in _receptions_de(db, batimentID)) or None)
+
+def _champs_demandes(batiment, avant: tuple, apres: tuple) -> list[dict]:
+    return [_champ(f"production-{batiment.id}", f"Production de « {batiment.nom} »", avant[0], apres[0]),
+            _champ(f"receptions-{batiment.id}", f"Items reçus par « {batiment.nom} »", avant[1], apres[1])]
+
+def _definir(db: Session, user, batiment, ville, productions, receptions) -> dict:
+    avant = _textes_demandes(db, batiment.id)
+    _appliquer(db, ville.civilisation_id, lambda: _remplacer(db, batiment.id, productions, receptions),
+               declarees=lambda: _declarees(db, batiment.id, productions, receptions))
+    _noter(db, user, ville.id, _champs_demandes(batiment, avant, _textes_demandes(db, batiment.id)))
     return score_ville(db, user, ville.id)
+
+def definir_production(db: Session, user, batimentID: int, body: dict) -> dict:
+    """Atelier : { productions: { item: quantité } } (PRODUCTION_MAX items en tout ; 0 ou absent : il ne le produit
+    pas) ; source : { item } (le type d'item brut qu'elle produit, parmi les possibles). Refusé si l'inventaire ne suffit
+    pas."""
+    batiment, ville = _require_batiment(db, user, batimentID)
+    productions = _productions_voulues(batiment.type, lire_animaux(batiment.animaux), body)
+    _verifier_actifs(batiment.type, productions, None, _actuels(db, batiment))
+    return _definir(db, user, batiment, ville, productions, None)
+
+def definir_receptions(db: Session, user, batimentID: int, items: list) -> dict:
+    """Items finis ou complexes que reçoit un bâtiment civil, militaire ou religieux (ses emplacements au plus ; le même
+    peut revenir). Refusé si l'inventaire ne suffit pas."""
+    batiment, ville = _require_batiment(db, user, batimentID)
+    receptions = _receptions_voulues(batiment.type, items)
+    _verifier_actifs(batiment.type, None, receptions, _actuels(db, batiment))
+    return _definir(db, user, batiment, ville, None, receptions)
+
+def simuler_batiment(db: Session, user, body: dict) -> dict:
+    """Ce que donnerait une déclaration (`type`) ou une modification (`batiment_id`), sans rien écrire : { refus (le
+    message que donnerait l'enregistrement, ou None), score: { UC, UM, UR: { avant, apres } }, UM_declarees, plafonne,
+    inventaire: [{ item, label, avant, apres }] (items libres du réseau qui changent), disponibles: { item: nombre }
+    (libres, plus ce que ce bâtiment prend), retablis et en_manque: [{ id, nom }] (les autres bâtiments) }."""
+    if body.get("batiment_id"):
+        batiment, ville = _require_batiment(db, user, body["batiment_id"])
+        type_, nom, religionID, animaux = batiment.type, batiment.nom, batiment.religion_id, lire_animaux(batiment.animaux)
+    else:
+        ville = crud.get_ville_by_id(db, body.get("ville_id") or 0)
+        if not ville:
+            raise HTTPException(status_code=404, detail="La ville n'existe pas")
+        _require_modifier(db, user, ville.civilisation_id)
+        batiment, type_, religionID, animaux = None, body.get("type"), None, {}
+        if not cat.batiment(type_):
+            raise HTTPException(status_code=400, detail="Choisissez un type de bâtiment de la liste")
+        nom = _nom(body.get("nom"), type_)
+    religionID = body.get("religion_id") or religionID
+    animaux = body["animaux"] if body.get("animaux") is not None else animaux
+    etat, villes, batiments = charger(db, ville.civilisation_id, _voisines(db, ville.civilisation_id))
+    avant = calculer(etat)
+    refus = None
+    try:
+        if not batiment:
+            _exiger_disponible(type_)
+        _champs(db, type_, {"religion_id": religionID, "animaux": animaux})
+        productions, receptions = _demandes(type_, animaux, body, _actuels(db, batiment) if batiment else ({}, []))
+    except HTTPException as e:
+        refus, productions, receptions = e.detail, None, None
+
+    # Les nouvelles lignes se rangent après toutes les autres, comme à l'enregistrement
+    neuf = 1 + max([b.id for b in etat.batiments] + [p.id for p in etat.productions] + [r.id for r in etat.receptions], default=0)
+    ident = batiment.id if batiment else neuf
+    if batiment:
+        apres_batiments = [replace(b, religion_id=religionID, animaux=animaux) if b.id == ident else b for b in etat.batiments]
+    else:
+        apres_batiments = [*etat.batiments, Batiment(id=ident, ville_id=ville.id, type=type_, religion_id=religionID, animaux=animaux)]
+    lignes_p, lignes_r = list(etat.productions), list(etat.receptions)
+    if type_ == "paturage":
+        possibles = cat.items_bruts_produits(type_, animaux)
+        lignes_p = [p for p in lignes_p if p.batiment_id != ident or p.item in possibles]
+    if productions is not None:
+        gardees = [replace(p, quantite=productions[p.item]) for p in lignes_p if p.batiment_id == ident and p.item in productions]
+        connus = {p.item for p in gardees}
+        nouvelles = [Production(id=neuf + n, batiment_id=ident, item=item, quantite=q)
+                     for n, (item, q) in enumerate(productions.items()) if item not in connus]
+        lignes_p = [p for p in lignes_p if p.batiment_id != ident] + gardees + nouvelles
+    if receptions is not None:
+        restants, gardees = list(receptions), []
+        for r in lignes_r:
+            if r.receveur_id == ident and r.item in restants:
+                restants.remove(r.item)
+                gardees.append(r)
+        nouvelles = [Reception(id=neuf + n, receveur_id=ident, item=item) for n, item in enumerate(restants)]
+        lignes_r = [r for r in lignes_r if r.receveur_id != ident] + gardees + nouvelles
+    simule = replace(etat, batiments=apres_batiments, productions=lignes_p, receptions=lignes_r)
+    apres = calculer(simule)
+    if refus is None:
+        visees = {("productions", p.id) for p in lignes_p if p.batiment_id == ident} if productions is not None else set()
+        visees |= {("receptions", r.id) for r in lignes_r if r.receveur_id == ident} if receptions is not None else set()
+        refus = _refus(db, avant, apres, simule, visees, nouveau=SimpleNamespace(id=ident, nom=nom, type=type_))
+
+    def libres(resultat):
+        reseau = next(r for r in resultat["inventaire"] if ville.id in r["villes"])
+        return {item: compte["libre"] for item, compte in reseau["items"].items()}
+    libres_avant, libres_apres = libres(avant), libres(apres)
+    disponibles = dict(libres_apres)
+    for item, trajet in apres["mouvements"][apres["villes"][ville.id]["groupe"]].items():
+        disponibles[item] = disponibles.get(item, 0) + trajet["vers"].get(("batiment", ident), 0)
+    manque_avant, manque_apres = items_manquants(etat, avant), items_manquants(simule, apres)
+    # Seulement les bâtiments de cette civilisation : ceux d'une voisine ne regardent pas ses dirigeants
+    autres = [b for b in batiments.values() if b.id != ident and villes[b.ville_id].civilisation_id == ville.civilisation_id]
+    score_avant, score_apres = avant["villes"][ville.id], apres["villes"][ville.id]
+    return {
+        "refus": refus,
+        "score": {unite: {"avant": score_avant[cle], "apres": score_apres[cle]}
+                  for unite, cle in (("UC", "UC"), ("UM", "UM_retenues"), ("UR", "UR_total"))},
+        "UM_declarees": score_apres["UM"],
+        "plafonne": score_apres["UM_retenues"] < score_apres["UM"],
+        "inventaire": [{"item": i, "label": label_item(i), "avant": libres_avant.get(i, 0), "apres": libres_apres.get(i, 0)}
+                       for i in sorted({*libres_avant, *libres_apres}) if libres_avant.get(i, 0) != libres_apres.get(i, 0)],
+        "disponibles": {i: n for i, n in disponibles.items() if n},
+        "retablis": [{"id": b.id, "nom": b.nom} for b in autres if b.id in manque_avant and b.id not in manque_apres],
+        "en_manque": [{"id": b.id, "nom": b.nom} for b in autres if b.id not in manque_avant and b.id in manque_apres],
+    }
 
 #endregion
 #region Connexions
@@ -1223,7 +1435,7 @@ def commerce_civilisation(db: Session, user, civilisationID: int) -> dict:
         if reseau["civilisation_id"] != civilisationID:
             continue
         infos = _inventaire_infos(reseau, villes)
-        items = [i for i in infos["items"] if i["libre"] > 0]
+        items = [i for i in infos["items"] if i["libre"] > 0 and cat.item_actif(i["item"])]
         if items:
             offres.append({"reseau": infos["reseau"], "villes": infos["villes"], "items": items})
 
@@ -1274,6 +1486,8 @@ def creer_cession(db: Session, user, body: dict) -> dict:
     item = body.get("item")
     if etage(item) is None:
         raise HTTPException(status_code=400, detail="Choisissez un item de l'inventaire")
+    if not cat.item_actif(item):
+        raise HTTPException(status_code=400, detail=f"{label_item(item)} n'est pas disponible pour le moment")
     nombre = _entier(body, "nombre", 1, CESSION_MAX, "Nombre d'items invalide")
     fin_rp, fin_at = _date_fin(body.get("fin_rp"))
     etat, villes, _ = charger(db, cedantID, (acheteur.id,))

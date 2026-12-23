@@ -1073,6 +1073,14 @@ class ScoreCatalogueItems(SQLModel, table=True):
     updated_by: int | None = Field(default=None, foreign_key="users.id")
     updated_at: dt.datetime = Field(default_factory=dt.datetime.now)
 
+class ScoreCatalogueInactifs(SQLModel, table=True):
+    # Bâtiment ou item désactivé par un administrateur : il reste au catalogue, sans être proposé aux joueurs. Ce qui est
+    # déjà déclaré dans les villes ne change pas. Un type ou un item ajouté depuis le site commence ici (score_rp/admin.py)
+    genre: str = Field(primary_key=True)                 # batiment ou item
+    cle: str = Field(primary_key=True)                   # type du bâtiment, ou clé de l'item
+    updated_by: int | None = Field(default=None, foreign_key="users.id")
+    updated_at: dt.datetime = Field(default_factory=dt.datetime.now)
+
 class ScoreReglages(SQLModel, table=True):
     # Taux du score RP modifié par un administrateur (catalogue.REGLAGES : places d'une source, sources d'un bonus…)
     cle: str = Field(primary_key=True)

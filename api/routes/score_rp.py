@@ -8,7 +8,7 @@ from sqlmodel import Session
 from ..db import schemas
 from ..db.database import get_db
 from ..services import crud, releves
-from ..services.score_rp import admin, catalogue, monuments, occupations, service
+from ..services.score_rp import admin, monuments, occupations, service
 
 # Score RP (SCORE_RP.md) : catalogue des règles, scores des villes et des civilisations, déclaration des bâtiments
 # (services/score_rp/service.py), des connexions (lot 6), du commerce (lot 7) et des occupations (lot 8). Les modifications renvoient le score de la ville recalculé.
@@ -34,6 +34,10 @@ class BatimentCreate(BaseModel):
     commerce_id: int | None = None          # source : commerce qui l'exploite (facultatif)
     animaux: dict[str, int] | None = None   # pâturage : { "moutons": 6 }
     interieur_remparts: bool | None = None
+    # Facultatifs, enregistrés avec le bâtiment (mêmes règles que /production et /receptions)
+    productions: dict[str, int] | None = None  # atelier
+    item: str | None = None                    # source
+    items: list[str] | None = None             # bâtiment civil, militaire ou religieux
 
 class BatimentUpdate(BaseModel):
     nom: str | None = None
@@ -41,6 +45,20 @@ class BatimentUpdate(BaseModel):
     commerce_id: int | None = None          # source : null, plus d'exploitant
     animaux: dict[str, int] | None = None
     interieur_remparts: bool | None = None
+    productions: dict[str, int] | None = None
+    item: str | None = None
+    items: list[str] | None = None
+
+class BatimentSimulation(BaseModel):
+    ville_id: int | None = None             # nouveau bâtiment : sa ville et son type
+    type: str | None = None
+    batiment_id: int | None = None          # ou bâtiment modifié
+    nom: str | None = None
+    religion_id: int | None = None
+    animaux: dict[str, int] | None = None
+    productions: dict[str, int] | None = None
+    item: str | None = None
+    items: list[str] | None = None
 
 class ProductionUpdate(BaseModel):
     productions: dict[str, int] | None = None  # atelier : { item de ses recettes: quantité } (4 en tout par défaut)
@@ -103,9 +121,9 @@ class ConnexionUpdate(BaseModel):
 
 
 @router.get("/catalogue")
-def read_catalogue():
-    # { categories, batiments, items_bruts, items_finis, especes, connexions, constantes }
-    return _json(catalogue.catalogue_public())
+def read_catalogue(db: Session = Depends(get_db)):
+    # Sans ce qui est désactivé, sauf ce que des villes ont encore (actif: False) : { categories, batiments, items_bruts, items_finis, especes, connexions, constantes }
+    return _json(service.catalogue_joueurs(db))
 
 # --- Administration du catalogue (score_rp/admin.py) : administrateurs seulement ---
 
@@ -156,6 +174,17 @@ def delete_type_batiment(Type: str, current_user: CurrentAdmin, db: Session = De
 def restore_type_batiment(Type: str, current_user: CurrentAdmin, db: Session = Depends(get_db)):
     return _json(admin.retablir_type(db, current_user, Type))
 
+class Activation(BaseModel):
+    actif: bool
+
+@router.put("/admin/batiments/{Type}/actif")
+def set_type_actif(Type: str, body: Activation, current_user: CurrentAdmin, db: Session = Depends(get_db)):
+    return _json(admin.activer(db, current_user, "batiment", Type, body.actif))
+
+@router.put("/admin/items/{Item}/actif")
+def set_item_actif(Item: str, body: Activation, current_user: CurrentAdmin, db: Session = Depends(get_db)):
+    return _json(admin.activer(db, current_user, "item", Item, body.actif))
+
 @router.post("/admin/items")
 def create_item(body: ItemCatalogue, current_user: CurrentAdmin, db: Session = Depends(get_db)):
     return _json(admin.enregistrer_item(db, current_user, body.item, body.model_dump(), creation=True))
@@ -201,6 +230,12 @@ def read_evolution(CivilisationID: int, viewer: Viewer, db: Session = Depends(ge
 @router.post("/batiments")
 def create_batiment(body: BatimentCreate, current_user: CurrentUser, db: Session = Depends(get_db)):
     return _json(service.creer_batiment(db, current_user, body.model_dump()))
+
+@router.post("/batiments/simuler")
+def simulate_batiment(body: BatimentSimulation, current_user: CurrentUser, db: Session = Depends(get_db)):
+    # Effet d'une déclaration ou d'une modification, sans rien enregistrer :
+    # { refus, score, UM_declarees, plafonne, inventaire, disponibles, retablis, en_manque }
+    return _json(service.simuler_batiment(db, current_user, body.model_dump()))
 
 @router.put("/batiments/{BatimentID}")
 def update_batiment(BatimentID: int, body: BatimentUpdate, current_user: CurrentUser, db: Session = Depends(get_db)):

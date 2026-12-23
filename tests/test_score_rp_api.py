@@ -163,6 +163,77 @@ class ScoreRpApiTest(BaseApi):
         self.assertEqual(r.status_code, 200, r.text)
         self.assertEqual(next(b for b in r.json()["batiments"] if b["id"] == forge)["quantite"], 0)
 
+    def test_declarer_avec_sa_production_en_une_fois(self):
+        client = self.en("chef")
+        def declarer(**corps):
+            return client.post("/api/score-rp/batiments", json={"ville_id": self.ids["ville"], **corps})
+        # Refusé : rien n'est enregistré, pas même le bâtiment
+        r = declarer(type="forge", productions={"armes": 1})
+        self.assertEqual(r.status_code, 400)
+        with Session(self.engine) as db:
+            self.assertEqual(db.exec(select(models.ScoreBatiments)).all(), [])
+        self.assertEqual(declarer(type="mine", item="fer").status_code, 200)
+        r = declarer(type="forge", productions={"armes": 3})
+        self.assertEqual(r.status_code, 200, r.text)
+        r = declarer(type="caserne", items=["armes"])
+        self.assertEqual(r.status_code, 200, r.text)
+        caserne = next(b for b in r.json()["batiments"] if b["type"] == "caserne")
+        self.assertEqual([x["item"] for x in caserne["receptions"]], ["armes"])
+        # Modifier : le nom et les items ensemble, ou rien
+        r = client.put(f"/api/score-rp/batiments/{caserne['id']}", json={"nom": "Fort", "items": ["vin"]})
+        self.assertEqual(r.status_code, 400)
+        r = client.put(f"/api/score-rp/batiments/{caserne['id']}", json={"nom": "Fort", "items": []})
+        self.assertEqual(r.status_code, 200, r.text)
+        caserne = next(b for b in r.json()["batiments"] if b["type"] == "caserne")
+        self.assertEqual((caserne["nom"], caserne["receptions"]), ("Fort", []))
+
+    def test_simuler_n_enregistre_rien(self):
+        client = self.en("chef")
+        def simuler(**corps):
+            r = client.post("/api/score-rp/batiments/simuler", json=corps)
+            self.assertEqual(r.status_code, 200, r.text)
+            return r.json()
+        ville = self.ids["ville"]
+        val = simuler(ville_id=ville, type="forge", productions={"armes": 1})
+        self.assertIn("il manque 2 × Fer", val["refus"])
+        val = simuler(ville_id=ville, type="mine", item="fer")
+        self.assertIsNone(val["refus"])
+        self.assertEqual(val["inventaire"], [{"item": "fer", "label": "Fer", "avant": 0, "apres": 6}])
+        with Session(self.engine) as db:
+            self.assertEqual(db.exec(select(models.ScoreBatiments)).all(), [])
+        mine, _ = self.declarer("mine", "Mine")
+        forge, _ = self.declarer("forge", "Forge")
+        client = self.en("chef")
+        val = simuler(batiment_id=forge, productions={"armes": 2})
+        self.assertIsNone(val["refus"])
+        self.assertEqual(val["disponibles"]["fer"], 6)
+        client.put(f"/api/score-rp/batiments/{forge}/production", json={"productions": {"armes": 3}})
+        # Changer l'item de la mine arrête la forge ; ce que l'on simule n'est pas gardé
+        val = simuler(batiment_id=mine, item="or")
+        self.assertEqual(val["en_manque"], [{"id": forge, "nom": "Forge"}])
+        donnees = client.get(f"/api/score-rp/ville/{ville}").json()
+        self.assertEqual(next(b for b in donnees["batiments"] if b["id"] == mine)["production"], {"fer": 6})
+        # Le simulé annonce le score que l'enregistrement donne
+        val = simuler(ville_id=ville, type="immeuble")
+        _, donnees = self.declarer("immeuble", "Logis")
+        self.assertEqual(val["score"]["UC"]["apres"], donnees["score"]["UC"])
+        self.assertEqual(self.en("inconnu").post("/api/score-rp/batiments/simuler", json={"ville_id": ville, "type": "mine"}).status_code, 403)
+
+    def test_inventaire_dit_d_ou_viennent_les_items_et_ce_qui_manque(self):
+        mine, _ = self.declarer("mine", "Mine")
+        forge, _ = self.declarer("forge", "Forge")
+        client = self.en("chef")
+        client.put(f"/api/score-rp/batiments/{forge}/production", json={"productions": {"armes": 3}})
+        donnees = client.put(f"/api/score-rp/batiments/{mine}/production", json={"item": "or"}).json()
+        items = {i["item"]: i for i in donnees["inventaire"]["items"]}
+        self.assertEqual([(d["id"], d["nombre"]) for d in items["or"]["de"]], [(mine, 6)])
+        self.assertEqual((items["fer"]["produit"], items["fer"]["manque"]), (0, 6))
+        self.assertEqual(next(b for b in donnees["batiments"] if b["id"] == forge)["manque"], [{"ingredient": "fer", "label": "Fer", "nombre": 6}])
+        donnees = client.put(f"/api/score-rp/batiments/{mine}/production", json={"item": "fer"}).json()
+        items = {i["item"]: i for i in donnees["inventaire"]["items"]}
+        self.assertEqual([(d["id"], d["nombre"]) for d in items["fer"]["vers"]], [(forge, 6)])
+        self.assertEqual(items["fer"]["manque"], 0)
+
     def test_item_choisi_par_une_source(self):
         mine, donnees = self.declarer("mine", "Mine")
         infos = next(b for b in donnees["batiments"] if b["id"] == mine)

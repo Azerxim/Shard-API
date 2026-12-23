@@ -40,6 +40,13 @@ class AdminCatalogueTest(BaseApi):
     def admin(self, methode, chemin, **kwargs):
         return getattr(self.en("admin"), methode)(f"/api/score-rp/admin/{chemin}", **kwargs)
 
+    def ajouter(self, chemin, json):
+        """Ajoute un bâtiment ou un item, puis l'active (il commence désactivé)."""
+        r = self.admin("post", chemin, json=json)
+        if r.status_code != 200:
+            return r
+        return self.admin("put", f"{chemin}/{json.get('type') or json['item']}/actif", json={"actif": True})
+
     def type_admin(self, donnees, cle):
         return next(b for b in donnees["batiments"] if b["type"] == cle)
 
@@ -52,7 +59,7 @@ class AdminCatalogueTest(BaseApi):
         self.assertTrue(self.type_admin(r.json(), "caserne")["requis"])  # renforcée par des items finis
 
     def test_ajouter_un_batiment(self):
-        r = self.admin("post", "batiments", json={
+        r = self.ajouter("batiments", json={
             "type": "moulin", "label": "Moulin", "categorie": "bonus", "recettes": {"pain": {"ble|patate": 1}}, "production_max": 2})
         self.assertEqual(r.status_code, 200, r.text)
         moulin = self.type_admin(r.json(), "moulin")
@@ -69,15 +76,15 @@ class AdminCatalogueTest(BaseApi):
         self.assertEqual(moulin["recettes"][0]["entrees"], [{"ingredient": "ble|patate", "label": "Blé ou Pomme de terre", "nombre": 1}])
 
     def test_identifiant_et_champs_verifies(self):
-        self.assertEqual(self.admin("post", "batiments", json={"type": "forge", "label": "X", "categorie": "civil"}).status_code, 400)
-        self.assertEqual(self.admin("post", "batiments", json={"type": "Moulin à eau", "label": "X", "categorie": "civil"}).status_code, 400)
-        self.assertEqual(self.admin("post", "batiments", json={"type": "moulin", "label": "Moulin", "categorie": "bonus"}).status_code, 400)
-        self.assertEqual(self.admin("post", "batiments", json={"type": "moulin", "label": "Moulin", "categorie": "bonus",
+        self.assertEqual(self.ajouter("batiments", json={"type": "forge", "label": "X", "categorie": "civil"}).status_code, 400)
+        self.assertEqual(self.ajouter("batiments", json={"type": "Moulin à eau", "label": "X", "categorie": "civil"}).status_code, 400)
+        self.assertEqual(self.ajouter("batiments", json={"type": "moulin", "label": "Moulin", "categorie": "bonus"}).status_code, 400)
+        self.assertEqual(self.ajouter("batiments", json={"type": "moulin", "label": "Moulin", "categorie": "bonus",
                                                                "recettes": {"pain": {"inconnu": 1}}}).status_code, 400)
-        self.assertEqual(self.admin("post", "batiments", json={"type": "moulin", "label": "Moulin", "categorie": "bonus",
+        self.assertEqual(self.ajouter("batiments", json={"type": "moulin", "label": "Moulin", "categorie": "bonus",
                                                                "recettes": {"savoir": {"ble": 1}}}).status_code, 400)
-        self.assertEqual(self.admin("post", "batiments", json={"type": "puits", "label": "Puits", "categorie": "source"}).status_code, 400)
-        self.assertEqual(self.admin("post", "batiments", json={"type": "salle", "label": "Salle", "categorie": "civil", "points": {"UC": -2}}).status_code, 400)
+        self.assertEqual(self.ajouter("batiments", json={"type": "puits", "label": "Puits", "categorie": "source"}).status_code, 400)
+        self.assertEqual(self.ajouter("batiments", json={"type": "salle", "label": "Salle", "categorie": "civil", "points": {"UC": -2}}).status_code, 400)
 
     def test_modifier_et_retablir(self):
         maison = self.declarer("maison", "Maison")
@@ -108,7 +115,7 @@ class AdminCatalogueTest(BaseApi):
         r = self.admin("post", "batiments/ambassade/retablir")
         self.assertIn("ambassade", [b["type"] for b in r.json()["batiments"]])
         # Un type ajouté disparaît tout à fait
-        self.admin("post", "batiments", json={"type": "salle", "label": "Salle", "categorie": "civil", "points": {"UC": 2}})
+        self.ajouter("batiments", json={"type": "salle", "label": "Salle", "categorie": "civil", "points": {"UC": 2}})
         r = self.admin("delete", "batiments/salle")
         self.assertEqual((r.json()["retires"], "salle" in [b["type"] for b in r.json()["batiments"]]), ([], False))
 
@@ -150,17 +157,17 @@ class AdminCatalogueTest(BaseApi):
     def test_items_complexes(self):
         festin = {"item": "festin", "label": "Festin", "donne_a": ["maison", "immeuble"], "unite": "UC"}
         # Vérifications : identifiant libre, bâtiments receveurs, unité
-        self.assertEqual(self.admin("post", "items", json={**festin, "item": "pain"}).status_code, 400)
-        self.assertEqual(self.admin("post", "items", json={**festin, "donne_a": ["forge"]}).status_code, 400)
-        self.assertEqual(self.admin("post", "items", json={**festin, "unite": "XX"}).status_code, 400)
+        self.assertEqual(self.ajouter("items", json={**festin, "item": "pain"}).status_code, 400)
+        self.assertEqual(self.ajouter("items", json={**festin, "donne_a": ["forge"]}).status_code, 400)
+        self.assertEqual(self.ajouter("items", json={**festin, "unite": "XX"}).status_code, 400)
         self.assertEqual(self.en("modo").post("/api/score-rp/admin/items", json=festin).status_code, 403)
-        r = self.admin("post", "items", json=festin)
+        r = self.ajouter("items", json=festin)
         self.assertEqual(r.status_code, 200, r.text)
         complexe = next(i for i in r.json()["items_complexes"] if i["item"] == "festin")
         self.assertEqual((complexe["origine"], complexe["produit_par"], complexe["utilise"]), ("ajoute", [], 0))
-        self.assertEqual(self.admin("post", "items", json=festin).status_code, 400)   # déjà pris
+        self.assertEqual(self.ajouter("items", json=festin).status_code, 400)   # déjà pris
         # Un atelier le produit avec sa recette (pain et rôti) ; l'immeuble le reçoit à +2
-        r = self.admin("post", "batiments", json={"type": "cuisine", "label": "Cuisine", "categorie": "bonus",
+        r = self.ajouter("batiments", json={"type": "cuisine", "label": "Cuisine", "categorie": "bonus",
                                                   "recettes": {"festin": {"pain": 1, "roti": 1}}})
         self.assertEqual(r.status_code, 200, r.text)
         self.assertEqual(next(i for i in r.json()["items_complexes"] if i["item"] == "festin")["produit_par"], ["cuisine"])
@@ -194,18 +201,18 @@ class AdminCatalogueTest(BaseApi):
 
     def test_items_bruts_et_finis(self):
         # Un brut n'a qu'un nom ; un fini a ses receveurs et son unité
-        self.assertEqual(self.admin("post", "items", json={"item": "olive", "label": "Olive", "genre": "autre"}).status_code, 400)
-        self.assertEqual(self.admin("post", "items", json={"item": "ble", "label": "Blé", "genre": "brut"}).status_code, 400)
-        self.assertEqual(self.admin("post", "items", json={"item": "huile", "label": "Huile", "genre": "fini"}).status_code, 400)
-        r = self.admin("post", "items", json={"item": "olive", "label": "Olive", "genre": "brut"})
+        self.assertEqual(self.ajouter("items", json={"item": "olive", "label": "Olive", "genre": "autre"}).status_code, 400)
+        self.assertEqual(self.ajouter("items", json={"item": "ble", "label": "Blé", "genre": "brut"}).status_code, 400)
+        self.assertEqual(self.ajouter("items", json={"item": "huile", "label": "Huile", "genre": "fini"}).status_code, 400)
+        r = self.ajouter("items", json={"item": "olive", "label": "Olive", "genre": "brut"})
         self.assertEqual(r.status_code, 200, r.text)
-        r = self.admin("post", "items", json={"item": "huile", "label": "Huile", "genre": "fini", "donne_a": ["maison"], "unite": "UC"})
+        r = self.ajouter("items", json={"item": "huile", "label": "Huile", "genre": "fini", "donne_a": ["maison"], "unite": "UC"})
         self.assertEqual(r.status_code, 200, r.text)
         self.assertEqual((self.item_admin(r.json(), "olive")["produit_par"], self.item_admin(r.json(), "huile")["points"]), ([], 1))
         # Produits par une source et un atelier ajoutés, reçus par une maison
-        r = self.admin("post", "batiments", json={"type": "oliveraie", "label": "Oliveraie", "categorie": "source", "produit": ["olive"]})
+        r = self.ajouter("batiments", json={"type": "oliveraie", "label": "Oliveraie", "categorie": "source", "produit": ["olive"]})
         self.assertEqual(r.status_code, 200, r.text)
-        r = self.admin("post", "batiments", json={"type": "pressoir", "label": "Pressoir", "categorie": "bonus", "recettes": {"huile": {"olive": 2}}})
+        r = self.ajouter("batiments", json={"type": "pressoir", "label": "Pressoir", "categorie": "bonus", "recettes": {"huile": {"olive": 2}}})
         self.assertEqual(r.status_code, 200, r.text)
         olive = self.item_admin(r.json(), "olive")
         self.assertEqual((olive["produit_par"], olive["ingredient_de"]), (["oliveraie"], ["pressoir"]))
@@ -221,8 +228,8 @@ class AdminCatalogueTest(BaseApi):
         self.assertEqual(self.admin("put", "items/olive", json={"label": "Olive", "genre": "fini"}).status_code, 400)
 
     def test_ingredient_non_supprimable(self):
-        self.admin("post", "items", json={"item": "olive", "label": "Olive", "genre": "brut"})
-        self.admin("post", "batiments", json={"type": "pressoir", "label": "Pressoir", "categorie": "bonus", "recettes": {"pain": {"ble|olive": 2}}})
+        self.ajouter("items", json={"item": "olive", "label": "Olive", "genre": "brut"})
+        self.ajouter("batiments", json={"type": "pressoir", "label": "Pressoir", "categorie": "bonus", "recettes": {"pain": {"ble|olive": 2}}})
         r = self.admin("delete", "items/olive")
         self.assertEqual(r.status_code, 400)
         self.assertIn("ingrédient de : Pressoir", r.json()["detail"])
@@ -265,6 +272,79 @@ class AdminCatalogueTest(BaseApi):
         self.assertEqual(r.status_code, 200, r.text)
         r = self.admin("post", "batiments/paturage/retablir")
         self.assertEqual(self.type_admin(r.json(), "paturage")["especes"]["cochons"], ["viande"])
+
+    def activer(self, chemin, actif):
+        r = self.admin("put", f"{chemin}/actif", json={"actif": actif})
+        self.assertEqual(r.status_code, 200, r.text)
+        return r.json()
+
+    def catalogue_joueurs(self):
+        c = self.en("chef").get("/api/score-rp/catalogue").json()
+        return c, {b["type"]: b for b in c["batiments"]}, {i["item"]: i for g in ("bruts", "finis", "complexes") for i in c[f"items_{g}"]}
+
+    def test_ajouts_desactives_par_defaut(self):
+        r = self.admin("post", "items", json={"item": "olive", "label": "Olive", "genre": "brut"})
+        self.assertFalse(self.item_admin(r.json(), "olive")["actif"])
+        r = self.admin("post", "batiments", json={"type": "oliveraie", "label": "Oliveraie", "categorie": "source", "produit": ["olive"]})
+        self.assertFalse(self.type_admin(r.json(), "oliveraie")["actif"])
+        _, batiments, items = self.catalogue_joueurs()
+        self.assertNotIn("oliveraie", batiments)
+        self.assertNotIn("olive", items)
+        declaration = {"ville_id": self.ids["ville"], "type": "oliveraie"}
+        self.assertEqual(self.en("chef").post("/api/score-rp/batiments", json=declaration).status_code, 400)
+        self.assertIsNotNone(self.en("chef").post("/api/score-rp/batiments/simuler", json=declaration).json()["refus"])
+        # Active, mais son seul item ne l'est pas : elle n'est pas encore proposée
+        oliveraie = self.type_admin(self.activer("batiments/oliveraie", True), "oliveraie")
+        self.assertEqual((oliveraie["actif"], oliveraie["disponible"]), (True, False))
+        self.assertNotIn("oliveraie", self.catalogue_joueurs()[1])
+        self.assertTrue(self.type_admin(self.activer("items/olive", True), "oliveraie")["disponible"])
+        self.assertTrue(self.catalogue_joueurs()[1]["oliveraie"]["actif"])
+        self.declarer("oliveraie")
+        # Réservé aux administrateurs ; inconnu : 404
+        self.assertEqual(self.en("modo").put("/api/score-rp/admin/items/olive/actif", json={"actif": False}).status_code, 403)
+        self.assertEqual(self.admin("put", "items/inconnu/actif", json={"actif": False}).status_code, 404)
+        self.assertEqual(self.admin("put", "batiments/inconnu/actif", json={"actif": False}).status_code, 404)
+
+    def test_desactiver_garde_ce_qui_est_declare(self):
+        champ, boulangerie, maison, autre = (self.declarer(t) for t in ("champ", "boulangerie", "maison", "maison"))
+        url = "/api/score-rp/batiments"
+        self.assertEqual(self.en("chef").put(f"{url}/{boulangerie}/production", json={"productions": {"pain": 2}}).status_code, 200)
+        r = self.en("chef").put(f"{url}/{maison}/receptions", json={"items": ["pain"]})
+        self.assertEqual(r.status_code, 200, r.text)
+        score = r.json()["score"]
+        self.activer("batiments/boulangerie", False)
+        self.activer("items/pain", False)
+        self.assertEqual(self.en("chef").get(f"/api/score-rp/ville/{self.ids['ville']}").json()["score"], score)
+        _, batiments, items = self.catalogue_joueurs()
+        self.assertEqual((batiments["boulangerie"]["actif"], items["pain"]["actif"]), (False, False))
+        # Rien de neuf : ni bâtiment, ni production en plus, ni nouvelle réception
+        self.assertEqual(self.en("chef").post(url, json={"ville_id": self.ids["ville"], "type": "boulangerie"}).status_code, 400)
+        self.assertEqual(self.en("chef").put(f"{url}/{boulangerie}/production", json={"productions": {"pain": 3}}).status_code, 400)
+        self.assertEqual(self.en("chef").put(f"{url}/{autre}/receptions", json={"items": ["pain"]}).status_code, 400)
+        # Ce qui existe se renomme, se baisse et se garde
+        self.assertEqual(self.en("chef").put(f"{url}/{boulangerie}", json={"nom": "Fournil"}).status_code, 200)
+        self.assertEqual(self.en("chef").put(f"{url}/{maison}/receptions", json={"items": ["pain"]}).status_code, 200)
+        r = self.en("chef").put(f"{url}/{boulangerie}/production", json={"productions": {"pain": 1}})
+        self.assertEqual(r.status_code, 200, r.text)
+        self.assertFalse(any((c.get("action") or {}).get("item") == "pain" for c in r.json()["conseils"]))
+        self.activer("items/pain", True)
+        self.assertEqual(self.en("chef").put(f"{url}/{boulangerie}/production", json={"productions": {"pain": 2}}).status_code, 200)
+
+    def test_source_sans_choix(self):
+        # La mine donne du fer par défaut : désactivé, elle prend le premier item ouvert, et garde le fer là où il est produit
+        ancienne = self.declarer("mine")
+        self.activer("items/fer", False)
+        batiments = lambda r: {b["id"]: b for b in r.json()["batiments"]}
+        nouvelle = self.declarer("mine")
+        r = self.en("chef").put(f"/api/score-rp/batiments/{ancienne}", json={"nom": "Vieille mine"})
+        self.assertEqual(r.status_code, 200, r.text)
+        self.assertEqual(list(batiments(r)[ancienne]["production"]), ["fer"])
+        self.assertNotIn("fer", batiments(r)[nouvelle]["production"])
+        r = self.en("chef").put(f"/api/score-rp/batiments/{nouvelle}/production", json={"item": "fer"})
+        self.assertEqual(r.status_code, 400)
+        # Une recette dont un ingrédient n'a plus de choix actif n'est plus proposée
+        self.assertTrue(all(not any(i == "fer" for i in recette["entrees"]) or not recette["actif"]
+                            for b in self.catalogue_joueurs()[1].values() for recette in b["recettes"]))
 
 
 if __name__ == "__main__":

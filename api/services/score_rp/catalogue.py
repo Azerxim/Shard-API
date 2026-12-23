@@ -261,6 +261,9 @@ BATIMENTS = {
 
 # Valeurs du code, avant les réglages des administrateurs
 BATIMENTS_BASE = dict(BATIMENTS)
+# Désactivés par les administrateurs (scorecatalogueinactifs) : connus du calcul, plus proposés aux joueurs
+BATIMENTS_INACTIFS: frozenset[str] = frozenset()
+ITEMS_INACTIFS: frozenset[str] = frozenset()
 
 # Taux modifiables par les administrateurs : nom de la constante, libellé, bornes
 TAUX_MAX = 10                       # items d'une source, production d'un atelier, points : garde-fou de saisie
@@ -402,6 +405,27 @@ def valeur_item(cle: str) -> int:
         return POINTS_PAR_ITEM_SANS_SOURCE
     return POINTS_PAR_ITEM
 
+def item_actif(cle: str | None) -> bool:
+    """Un item désactivé ne se produit, ne se reçoit et ne se cède plus, sauf là où c'est déjà déclaré."""
+    return cle not in ITEMS_INACTIFS
+
+def recette_active(type_: str, produit: str) -> bool:
+    """Recette ouverte aux joueurs : son item est actif, et chaque ingrédient a au moins un choix actif."""
+    besoins = recettes(type_).get(produit)
+    return bool(besoins) and item_actif(produit) and all(any(item_actif(i) for i in alternatives(ing)) for ing in besoins)
+
+def disponible(type_: str) -> bool:
+    """Un joueur peut-il le déclarer ? Il est actif et, pour une source ou un atelier, il a quelque chose d'actif à produire."""
+    info = BATIMENTS.get(type_)
+    if not info or type_ in BATIMENTS_INACTIFS:
+        return False
+    if info["categorie"] == "source":
+        items = {i for e in ESPECES.values() for i in e["items"]} if type_ == "paturage" else info.get("produit") or ()
+        return any(item_actif(i) for i in items)
+    if info["categorie"] == "bonus":
+        return any(recette_active(type_, produit) for produit in recettes(type_))
+    return True
+
 def produit_sans_source(type_: str) -> bool:
     # Spéciaux qui donnent un item fini sans source (bibliothèque, hôpital, hôtel de ville, arène)
     info = BATIMENTS.get(type_) or {}
@@ -469,13 +493,16 @@ def _lire_definition(definition: dict) -> dict:
                            for produit, besoins in lue["recettes"].items() if isinstance(besoins, dict)}
     return lue
 
-def appliquer_reglages(lignes, reglages, items=()) -> None:
+def appliquer_reglages(lignes, reglages, items=(), inactifs=()) -> None:
     """Bâtiments ajoutés, modifiés ou retirés (lignes de scorecataloguebatiments : type, definition JSON, supprime),
     taux (scorereglages : cle, valeur) et items bruts, finis et complexes (scorecatalogueitems : item, definition JSON) appliqués aux
-    valeurs de base. Les monuments retenus sont ajoutés ensuite (enregistrer_monuments). Un nouveau dictionnaire
+    valeurs de base, puis ce qui est désactivé (scorecatalogueinactifs : genre, cle). Les monuments retenus sont ajoutés ensuite (enregistrer_monuments). Un nouveau dictionnaire
     remplace l'ancien d'un coup, comme pour les monuments."""
     import json
-    global BATIMENTS, ITEMS_BRUTS, ITEMS_FINIS, ITEMS_COMPLEXES, ESPECES
+    global BATIMENTS, ITEMS_BRUTS, ITEMS_FINIS, ITEMS_COMPLEXES, ESPECES, BATIMENTS_INACTIFS, ITEMS_INACTIFS
+    inactifs = list(inactifs)
+    BATIMENTS_INACTIFS = frozenset(i.cle for i in inactifs if i.genre == "batiment")
+    ITEMS_INACTIFS = frozenset(i.cle for i in inactifs if i.genre == "item")
     connus = {"brut": dict(ITEMS_BRUTS_BASE), "fini": dict(ITEMS_FINIS_BASE), "complexe": dict(ITEMS_COMPLEXES_BASE)}
     for ligne in items:
         try:
@@ -522,11 +549,28 @@ def enregistrer_monuments(monuments) -> None:
     if proposes != actuels:
         BATIMENTS = {**{cle: info for cle, info in BATIMENTS.items() if not cle.startswith(PREFIXE_MONUMENT)}, **proposes}
 
-def catalogue_public() -> dict:
-    """Le catalogue tel que le site le lit (GET /api/score-rp/catalogue)."""
+def catalogue_public(declares=(), utilises=()) -> dict:
+    """Le catalogue tel que le site le lit (GET /api/score-rp/catalogue). Ce qui est désactivé n'y est pas, sauf ce que
+    des villes ont encore (declares : types déclarés ; utilises : items produits, reçus ou cédés), marqué actif: False :
+    il faut bien l'afficher, sans le proposer."""
+    montre = lambda i: item_actif(i) or i in utilises  # noqa: E731
+    visibles = {cle for cle in BATIMENTS if disponible(cle) or cle in declares}
+
+    def recettes_montrees(type_: str) -> list[dict]:
+        lignes = []
+        for produit, besoins in recettes(type_).items():
+            entrees = {SEPARATEUR.join(i for i in alternatives(ing) if montre(i)): n for ing, n in besoins.items()}
+            if montre(produit) and all(entrees):
+                lignes.append({"item": produit, "entrees": entrees, "complexe": est_complexe(produit), "actif": recette_active(type_, produit)})
+        return lignes
+
     batiments = []
     for cle, info in BATIMENTS.items():
+        if cle not in visibles:
+            continue
         categorie = info["categorie"]
+        special = produit_sans_source(cle) and montre(info["item"])
+        recettes_type = recettes_montrees(cle)
         batiments.append({
             "type": cle,
             "label": info["label"],
@@ -534,12 +578,12 @@ def catalogue_public() -> dict:
             "points": points_base(cle),
             "cout_civil": cout_civil(cle),
             "limite": info.get("limite"),
-            "produit": list(info.get("produit") or ()),
-            "item": item_fini(cle),
-            "recettes": [{"item": produit, "entrees": besoins, "complexe": est_complexe(produit)}
-                         for produit, besoins in recettes(cle).items()],
-            "renforce": list(renforce(cle)),
-            "sans_source": produit_sans_source(cle),
+            "actif": disponible(cle),
+            "produit": [i for i in info.get("produit") or () if montre(i)],
+            "item": info["item"] if special else recettes_type[0]["item"] if recettes_type else None,
+            "recettes": recettes_type,
+            "renforce": [t for t in renforce(cle) if t in visibles] if special or recettes_type else [],
+            "sans_source": special,
             "champs": list(info.get("champs") or ()),
             "effet": info.get("effet"),
             "propose": bool(info.get("propose")),
@@ -550,14 +594,14 @@ def catalogue_public() -> dict:
     return {
         "categories": CATEGORIES,
         "batiments": batiments,
-        "items_bruts": [{"item": cle, "label": label} for cle, label in ITEMS_BRUTS.items()],
-        "items_finis": [{"item": cle, "label": info["label"], "donne_a": list(info["donne_a"]), "unite": info["unite"],
-                         "sans_source": bool(info.get("sans_source")), "points": valeur_item(cle)}
-                        for cle, info in ITEMS_FINIS.items()],
-        "items_complexes": [{"item": cle, "label": info["label"], "donne_a": list(info["donne_a"]), "unite": info["unite"],
-                             "points": valeur_item(cle)}
-                            for cle, info in ITEMS_COMPLEXES.items()],
-        "especes": [{"espece": cle, "label": info["label"], "items": list(info["items"])} for cle, info in ESPECES.items()],
+        "items_bruts": [{"item": cle, "label": label, "actif": item_actif(cle)} for cle, label in ITEMS_BRUTS.items() if montre(cle)],
+        "items_finis": [{"item": cle, "label": info["label"], "donne_a": [t for t in info["donne_a"] if t in visibles], "unite": info["unite"],
+                         "sans_source": bool(info.get("sans_source")), "points": valeur_item(cle), "actif": item_actif(cle)}
+                        for cle, info in ITEMS_FINIS.items() if montre(cle)],
+        "items_complexes": [{"item": cle, "label": info["label"], "donne_a": [t for t in info["donne_a"] if t in visibles], "unite": info["unite"],
+                             "points": valeur_item(cle), "actif": item_actif(cle)}
+                            for cle, info in ITEMS_COMPLEXES.items() if montre(cle)],
+        "especes": [{"espece": cle, "label": info["label"], "items": [i for i in info["items"] if montre(i)]} for cle, info in ESPECES.items()],
         "connexions": [{"type": cle, **info} for cle, info in CONNEXIONS.items()],
         "constantes": {
             "points_par_item": POINTS_PAR_ITEM,

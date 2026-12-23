@@ -175,6 +175,7 @@ correction à faire à la main.
 | `/openapi.json` | Schéma OpenAPI |
 | `/assets/...` | Fichiers statiques |
 | `/robots.txt`, `/sitemap.xml`, `/favicon_shard.ico` | Fichiers techniques |
+| `/api/sitemap.xml` | Plan des fiches publiques du site (ShardUI-2), annoncé par le `robots.txt` du site ; rien de privé, réservé ou à paraître |
 | `/api/version/` | `{ name, version, version_dev, version_short, hostname }` |
 
 Toute autre adresse renvoie une 404 : page HTML hors `/api`, JSON `{"detail": ...}` pour l'API.
@@ -868,6 +869,7 @@ ville supprimée est simplement détachée.
 | POST | `/admin/batiments` | Admins | Ajoute un type `{ type, label, categorie, points?, limite?, produit?, especes?, places?, recettes?, production_max?, emplacements?, item?, effet? }` ; `recettes` d'un atelier : `{ item produit: { ingrédient: nombre } }`, un ingrédient `a\|b` se prend au choix |
 | PUT / DELETE | `/admin/batiments/{Type}` | Admins | Modifie (pas la catégorie) ou supprime (refusé si déclaré dans une ville ou nécessaire aux règles) |
 | POST | `/admin/batiments/{Type}/retablir` | Admins | Rend à un bâtiment du code sa valeur d'origine (ou le remet au catalogue) |
+| PUT | `/admin/batiments/{Type}/actif`, `/admin/items/{Item}/actif` | Admins | `{ actif }` : propose ou non aux joueurs un bâtiment ou un item. Désactivé : plus de nouvelle déclaration, production, réception, cession ni annonce ; ce qui est déjà déclaré reste et compte |
 | POST | `/admin/items` | Admins | Ajoute un item `{ genre: brut\|fini\|complexe, item, label, donne_a?: [type…], unite?, sans_source? }` (`complexe` par défaut ; un brut n'a qu'un nom ; la recette se donne dans l'atelier qui le produit) |
 | PUT / DELETE | `/admin/items/{Item}` | Admins | Modifie (pas le genre ni `sans_source`) ou supprime (refusé pour un item du code, ou s'il est produit par un bâtiment, pris par une recette, ou déclaré dans une ville) |
 | POST | `/admin/items/{Item}/retablir` | Admins | Rend à un item du code sa valeur d'origine |
@@ -880,6 +882,10 @@ Catalogue administré : `score_rp/catalogue.py` donne les valeurs de base ; les 
 items peut avoir son propre taux (`places`, `production_max`, `emplacements`), sinon le taux général. Chaque source et
 chaque atelier retire `cout_civil` UC à sa ville (ses travailleurs) ; les UC d'une ville ne descendent pas sous zéro. Baisser un taux ne supprime rien : ce qui ne peut plus être
 produit passe en manque.
+
+Désactivés : la table `scorecatalogueinactifs` (`genre` : batiment ou item, `cle`). Un bâtiment ou un item ajouté y entre
+à sa création. `GET /catalogue` les omet, sauf ce que des villes ont encore, marqué `actif: false` ; une source ou un
+atelier sans rien d'actif à produire n'est pas proposé non plus (`catalogue.disponible`).
 
 Système de production (`docs/PLAN_PRODUCTION.md` de Shard-2) : chaque réseau de villes reliées a un inventaire
 (`score_rp/calcul.py`, sans effet de bord). `scoreproductions` (`batiment_id`, `item`, `quantite`) dit ce qu'un
