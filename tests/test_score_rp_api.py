@@ -3,7 +3,9 @@ Tests des routes du score RP (api/routes/score_rp.py, api/services/score_rp/serv
 
 Depuis Shard-API :  .venv/bin/python -m unittest tests.test_score_rp_api -v
 """
+import os
 import unittest
+from unittest import mock
 
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
@@ -21,6 +23,10 @@ class BaseApi(unittest.TestCase):
     """Base en mémoire : deux civilisations, trois villes, un dirigeant, un membre, un modérateur RP."""
 
     def setUp(self):
+        # Jamais d'annonce dans les vrais salons Discord, même sans la variable
+        patch = mock.patch.dict(os.environ, {"SHARD_FAKE_DISCORD_ANNOUNCEMENTS": os.environ.get("SHARD_FAKE_DISCORD_ANNOUNCEMENTS") or os.devnull})
+        patch.start()
+        self.addCleanup(patch.stop)
         self.engine = create_engine("sqlite://", connect_args={"check_same_thread": False}, poolclass=StaticPool)
         SQLModel.metadata.create_all(self.engine)
         with Session(self.engine) as db:
@@ -760,6 +766,43 @@ class CommerceApiTest(ConnexionsApiTest):
         self.assertIn("révoque une cession", note.title)
         self.assertIn("Motif : Traité rompu", note.text)
         self.assertEqual(self.commerce("voisin", "autre")["closes"][0]["motif"], "Traité rompu")
+
+    def test_cession_dans_le_salon_marches(self):
+        import datetime as dt
+        import json
+        import tempfile
+        self.route_commerciale()
+        self.declarer("mine", "Mine")
+        with tempfile.NamedTemporaryFile("r", suffix=".jsonl", encoding="utf-8") as fichier, \
+                mock.patch.dict(os.environ, {"SHARD_FAKE_DISCORD_ANNOUNCEMENTS": fichier.name}):
+            def salon():
+                return [x["content"] for x in map(json.loads, fichier.readlines()) if x["channel"] == "marches"]
+            cession = self.ceder("fer", 2, prix_petits=12).json()["donnees"][0]
+            texte, = salon()
+            for morceau in ("Nouvelle cession", "**Aube** cède **2 × Fer** à **Crépuscule**", "De : Val", "Vers : Nuit", "Prix : 1 tetra et 4 petits tetras"):
+                self.assertIn(morceau, texte)
+            self.revoquer("voisin", cession["id"], "Nos forges ferment")
+            texte, = salon()
+            self.assertIn("cession révoquée par Crépuscule", texte)
+            self.assertNotIn("forges", texte)                       # le motif reste entre elles
+            # Ville privée : pas nommée ; à son terme, la cession est annoncée une fois
+            with Session(self.engine) as db:
+                db.get(models.Villes, self.ids["ville"]).is_public = False
+                db.commit()
+            cession = self.ceder("fer").json()["donnees"][0]
+            self.assertNotIn("Val", salon()[0])
+            with Session(self.engine) as db:
+                db.get(models.ScoreCessions, cession["id"]).fin_at = dt.datetime.now() - dt.timedelta(minutes=1)
+                db.commit()
+            self.commerce("chef", "civ")
+            self.commerce("chef", "civ")
+            self.assertEqual(["arrivée à son terme" in t for t in salon()], [True])
+            # Civilisation privée : rien
+            with Session(self.engine) as db:
+                db.get(models.Civilisations, self.ids["autre"]).is_public = False
+                db.commit()
+            self.assertEqual(self.ceder("fer").status_code, 200)
+            self.assertEqual(salon(), [])
 
     def test_item_fini_cede(self):
         self.route_commerciale()

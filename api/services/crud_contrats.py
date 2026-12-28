@@ -13,6 +13,8 @@ ouvert -> en_cours (un joueur l'accepte) -> a_confirmer (il l'annonce fait) -> r
   (auteur_execute). Accepter conclut l'annonce et clôt ses autres propositions ; abandonné, il ne redevient pas ouvert.
 - Hors annonce, l'auteur paie, sauf s'il propose de livrer lui-même (auteur_execute, ex. le surplus d'une ville).
 - Une date limite RP passée empêche d'accepter le contrat, pas de le finir.
+- Proposé, accepté, abandonné, rempli ou annulé, un contrat paraît dans le salon Discord « marches », sans les motifs. Une
+  réponse à une annonce n'y paraît qu'une fois acceptée ; les étapes entre les deux joueurs (terminer, renvoyer) jamais.
 """
 import datetime as dt
 
@@ -20,7 +22,7 @@ from fastapi import HTTPException
 from sqlmodel import Session, col, select
 
 from ..db import models
-from . import crud, crud_historique, crud_notifications, temporalite
+from . import annonces, crud, crud_historique, crud_notifications, temporalite
 from .crud_conflits import _user_summary, is_moderateur
 
 TYPES = {"escorte": "Escorte", "construction": "Construction", "livraison": "Livraison", "recherche": "Recherche", "autre": "Autre"}
@@ -64,6 +66,31 @@ def _annonce(db: Session, contrat: models.Contrats) -> dict | None:
     from . import annonces_commerce  # import local : les annonces importent ce module
     annonce = db.get(models.AnnoncesCommerce, contrat.annonce_id) if contrat.annonce_id else None
     return annonces_commerce.resume(db, annonce) if annonce else None
+
+def _annoncer_discord(db: Session, contrat: models.Contrats, titre: str, phrase: str, gris: bool = False, details: bool = False):
+    """Salon Discord « marches » ; seulement ce que tout visiteur lit sur le site."""
+    from .score_rp.service import prix_texte  # import local : le score RP importe d'autres domaines
+    if not _visible(db, None, contrat):
+        return
+    annonce = _annonce(db, contrat)
+    ville = db.get(models.Villes, contrat.ville_id) if contrat.ville_id else None
+    champs = [
+        annonces.champ("Paiement", prix_texte(contrat.recompense_petits)),
+        annonces.champ("En réponse à", f"{annonce['civilisation']['title']} {annonce['sens']} {annonce['nombre']} × {annonce['label']}" if annonce and annonce["civilisation"] else None),
+    ]
+    if details:
+        champs += [
+            annonces.champ("Type", TYPES.get(contrat.type, contrat.type)),
+            annonces.champ("Ville", ville.title if ville and crud_historique.peut_voir(db, None, "ville", ville) else None),
+            annonces.champ("Date limite", temporalite.date_rp_texte(contrat.fin_rp) if contrat.fin_rp else None),
+            annonces.champ("Description", contrat.description, en_ligne=False),
+        ]
+    annonces.annoncer("marches", titre, phrase, lien(contrat), champs, annonces.GRIS if gris else None)
+
+def _nom_partie(db: Session, userID: int | None, personnageID: int | None) -> str:
+    personnage = db.get(models.Personnages, personnageID) if personnageID else None
+    joueur = db.get(models.Users, userID) if userID else None
+    return personnage.name if personnage else (joueur.full_name or joueur.username) if joueur else "Un joueur"
 
 def _infos(db: Session, user, contrat: models.Contrats) -> dict:
     ville = db.get(models.Villes, contrat.ville_id) if contrat.ville_id else None
@@ -182,6 +209,8 @@ def proposer(db: Session, user, body: dict) -> dict:
     db.add(contrat)
     db.commit()
     db.refresh(contrat)
+    _annoncer_discord(db, contrat, "📜 Nouveau contrat", f"**{_nom_partie(db, contrat.auteur_id, contrat.auteur_personnage_id)}** "
+                      f"{'propose ses services' if contrat.auteur_execute else 'propose un contrat'} : **{contrat.title}**.", details=True)
     if dirigeants:
         crud_notifications.notifier(db, dirigeants, "contrat", f"{user.full_name or user.username} répond à votre annonce par un contrat",
                                     f"« {contrat.title} » : à accepter ou à refuser.", lien(contrat), sauf=user.id)
@@ -209,6 +238,7 @@ def agir(db: Session, user, ID: int, action: str, body: dict) -> dict:
         raise HTTPException(status_code=400, detail="Expliquez pourquoi")
     nom = user.full_name or user.username
     preneurID, destinataires, titre = contrat.preneur_id, {contrat.auteur_id}, ""
+    preneur = _nom_partie(db, preneurID, contrat.preneur_personnage_id)
     executantID, payeurID = (contrat.auteur_id, preneurID) if contrat.auteur_execute else (preneurID, contrat.auteur_id)
     if action == "accepter":
         personnageID = _personnage(db, user, body.get("personnage_id"))
@@ -246,6 +276,15 @@ def agir(db: Session, user, ID: int, action: str, body: dict) -> dict:
         titre, destinataires = "Contrat annulé", {preneurID, contrat.auteur_id}
     db.add(contrat)
     db.commit()
+    if action == "accepter":
+        _annoncer_discord(db, contrat, "📜 Contrat accepté", f"**{_nom_partie(db, contrat.preneur_id, contrat.preneur_personnage_id)}** accepte le contrat **{contrat.title}**.")
+    elif action == "abandonner":
+        suite = "il est de nouveau ouvert" if contrat.status == "ouvert" else "il est clos"
+        _annoncer_discord(db, contrat, "📜 Contrat abandonné", f"**{preneur}** abandonne le contrat **{contrat.title}** : {suite}.", gris=True)
+    elif action == "confirmer":
+        _annoncer_discord(db, contrat, "📜 Contrat rempli", f"Le contrat **{contrat.title}** est rempli.")
+    elif action == "annuler":
+        _annoncer_discord(db, contrat, "📜 Contrat annulé", f"Le contrat **{contrat.title}** est annulé.", gris=True)
     crud_notifications.notifier(db, destinataires, "contrat", titre, f"« {contrat.title} »{f' : {motif}' if motif else ''}",
                                 lien(contrat), sauf=user.id)
     return _infos(db, user, contrat)

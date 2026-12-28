@@ -431,6 +431,66 @@ class TestContratsAnnonces(TestAnnonces):
             self.assertEqual([(c.status, c.annonce_id) for c in etats], [("en_cours", None), ("annule", None)])
 
 
+class TestSalonMarches(Base):
+    """Annonces et contrats dans le salon Discord « marches » : seulement ce qui est public."""
+
+    def salon(self):
+        textes = [x["content"] for x in self.envois() if x["channel"] == "marches"]
+        nouveaux, self.lus = textes[getattr(self, "lus", 0):], len(textes)
+        return nouveaux
+
+    def publier(self, **champs):
+        from api.services.score_rp import catalogue
+        return self.ok(self.en("chef").post("/api/annonces/create", json={
+            "civilisation_id": self.ids["civ"], "sens": "cherche", "item": next(iter(catalogue.ITEMS_BRUTS)), "nombre": 4, **champs}))
+
+    def contrat(self, nom, **champs):
+        return self.ok(self.en(nom).post("/api/contrats/create", json={**TestContrats.CONTRAT, **champs}))
+
+    def agir(self, nom, contrat, action, **champs):
+        self.ok(self.en(nom).post(f"/api/contrats/{contrat['id']}/{action}", json=champs))
+        return self.salon()
+
+    def test_annonce(self):
+        annonce = self.publier(prix_petits=8, message="Avant l'hiver")
+        texte, = self.salon()
+        for morceau in ("Nouvelle annonce", "**Aube** cherche **4 × ", "Prix de départ : 1 tetra", "Avant l'hiver"):
+            self.assertIn(morceau, texte)
+        url = f"/api/annonces/{annonce['id']}"
+        self.ok(self.en("membre").post(f"{url}/repondre", json={"message": "J'en ai"}))
+        self.assertEqual(self.salon(), [])                              # réponse privée
+        corps = {"sens": "cherche", "item": annonce["item"], "nombre": 2}
+        self.ok(self.en("chef").put(url, json=corps))
+        self.ok(self.client.put(url, json=corps))                       # rien de changé
+        self.assertEqual([t.split("\n")[0] for t in self.salon()], ["📢 Annonce modifiée"])
+        self.ok(self.client.delete(url))
+        self.ok(self.client.delete(url))
+        self.assertEqual([t.split("\n")[0] for t in self.salon()], ["📢 Annonce retirée"])
+
+    def test_contrat(self):
+        contrat = self.contrat("chef", ville_id=self.ids["privee"])
+        texte, = self.salon()
+        for morceau in ("Nouveau contrat", "**chef** propose un contrat : **Escorter le convoi**", "Paiement : 6 tetras et 2 petits tetras"):
+            self.assertIn(morceau, texte)
+        self.assertNotIn("Secrète", texte)                              # ville privée
+        self.assertIn("**membre** accepte", self.agir("membre", contrat, "accepter")[0])
+        texte, = self.agir("membre", contrat, "abandonner", motif="Malade")
+        self.assertIn("**membre** abandonne le contrat **Escorter le convoi** : il est de nouveau ouvert", texte)
+        self.assertNotIn("Malade", texte)
+        self.agir("membre", contrat, "accepter")
+        self.assertEqual(self.agir("membre", contrat, "terminer"), [])
+        self.assertIn("Contrat rempli", self.agir("chef", contrat, "confirmer")[0])
+        self.assertIn("Contrat annulé", self.agir("chef", (self.contrat("chef"), self.salon())[0], "annuler")[0])
+
+    def test_contrat_en_reponse(self):
+        annonce = self.publier()
+        self.salon()
+        refuse, garde = (self.contrat(nom, annonce_id=annonce["id"]) for nom in ("membre", "inconnu"))
+        self.assertEqual(self.agir("chef", refuse, "refuser"), [])      # entre les deux côtés jusqu'à l'accord
+        texte, = self.agir("chef", garde, "accepter")
+        self.assertIn("En réponse à : Aube cherche 4 × ", texte)
+
+
 class TestConseils(Base):
     def conseils(self, nom="chef"):
         return {c["cle"]: c for c in self.ok(self.en(nom).get(f"/api/score-rp/ville/{self.ids['ville']}"))["conseils"]}

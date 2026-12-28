@@ -39,7 +39,8 @@ maritime avec un bateau dans son port), des items de l'inventaire d'un de ses r�
 - Les items quittent aussitôt l'inventaire du cédant (réservés avant ses propres demandes) et entrent dans celui du
   réseau de la ville d'arrivée de l'acheteur, qui s'en sert comme des siens.
 - Chacune des deux civilisations peut révoquer la cession à tout moment, en expliquant pourquoi : l'autre en est
-  prévenue (`revoquer_cession`). Tant qu'elle court, le cédant ne peut pas supprimer ce qui la fournit.
+  prévenue (`revoquer_cession`). Une cession faite, révoquée ou terminée paraît dans le salon Discord « marches »
+  (`_annoncer_cession`), sans le motif. Tant qu'elle court, le cédant ne peut pas supprimer ce qui la fournit.
 - À son terme, la cession est close au passage suivant (`cloturer_echues`, appelée à la lecture des scores : pas de
   tâche planifiée) ; d'ici là, le calcul l'ignore déjà (`charger` ne lit que les cessions en cours). Les deux
   civilisations sont prévenues.
@@ -65,7 +66,7 @@ from fastapi import HTTPException
 from sqlmodel import Session, select, col
 
 from ...db import models
-from .. import crud, crud_historique, crud_nettoyage, crud_notifications, temporalite
+from .. import annonces, crud, crud_historique, crud_nettoyage, crud_notifications, temporalite
 from ..crud_conflits import can_manage_entity, is_moderateur
 from . import catalogue as cat, conseils
 from .calcul import Batiment, Cession, Connexion, Etat, Production, Reception, calculer, etage, items_manquants, manques, nouvelles_anomalies
@@ -1404,6 +1405,26 @@ def _notifier_commerce(db: Session, user, civilisationID: int | None, titre: str
         db.rollback()
         print(f"Notification de commerce non envoyée : {e}")
 
+def _annoncer_cession(db: Session, cession: models.ScoreCessions, titre: str, fin: str | None = None):
+    """Salon Discord « marches » ; rien si l'une des civilisations est privée, et une ville privée n'est pas nommée.
+    fin : la phrase d'une cession révoquée ou terminée."""
+    cedant, acheteur = (crud.get_civilisation_by_id(db, ID) for ID in (cession.cedant_id, cession.acheteur_id))
+    if not cedant or not acheteur or cedant.is_public is False or acheteur.is_public is False:
+        return
+    items = f"**{cession.nombre} × {label_item(cession.item)}**"
+    phrase = f"{items}, de **{cedant.title}** à **{acheteur.title}** : {fin}." if fin else f"**{cedant.title}** cède {items} à **{acheteur.title}**."
+
+    def nom(villeID):
+        ville = crud.get_ville_by_id(db, villeID) if villeID else None
+        return ville.title if ville and _ville_visible(db, None, ville) else None
+    champs = [] if fin else [
+        annonces.champ("De", nom(cession.cedant_ville_id)),
+        annonces.champ("Vers", nom(cession.acheteur_ville_id)),
+        annonces.champ("Jusqu'au", temporalite.date_rp_texte(cession.fin_rp) if cession.fin_rp else None),
+        annonces.champ("Prix", prix_texte(cession.prix_petits) if cession.prix_petits else None),
+    ]
+    annonces.annoncer("marches", titre, phrase, f"/civilisation/{cedant.id}", champs, annonces.GRIS if fin else None)
+
 def _ville_courte(db: Session, user, villeID: int | None, villes: dict) -> dict | None:
     ville = villes.get(villeID) or (crud.get_ville_by_id(db, villeID) if villeID else None)
     if not ville:
@@ -1592,6 +1613,7 @@ def creer_cession(db: Session, user, body: dict) -> dict:
     cedant = crud.get_civilisation_by_id(db, cedantID)
     _notifier_commerce(db, user, acheteur.id, f"{cedant.title if cedant else 'Une civilisation'} vous cède {nombre} × {label_item(item)}",
                        f"{texte}. Les items arrivent dans l'inventaire de {arrivee.title} : vos bâtiments peuvent s'en servir.{' Le prix se paie en jeu.' if prix else ''}")
+    _annoncer_cession(db, cession, "⚖️ Nouvelle cession")
     if body.get("annonce_id"):
         from .. import annonces_commerce  # import local : les annonces importent ce module
         annonces_commerce.conclure(db, body["annonce_id"], cedantID, acheteur.id, item)
@@ -1635,6 +1657,8 @@ def revoquer_cession(db: Session, user, cessionID: int, motif: str | None, depui
     _appliquer(db, cession.acheteur_id, revoquer, avec=(cession.cedant_id,), cessions=False)
     # L'historique de la ville est public : il ne donne pas le motif
     _noter(db, user, cession.cedant_ville_id, [_champ(f"cession-{cession.id}", "Cession", texte, cession_texte(db, cession))])
+    par = {"cedant": cession.cedant_id, "acheteur": cession.acheteur_id}.get(cote)
+    _annoncer_cession(db, cession, "⚖️ Cession révoquée", f"cession révoquée par {_civilisation_courte(db, par)['title'] if par else 'la modération'}")
     detail = f"{texte}. Motif : {motif}"
     if cote == "moderation":
         for civilisationID in (cession.cedant_id, cession.acheteur_id):
@@ -1666,6 +1690,7 @@ def cloturer_echues(db: Session, notifier: bool = True) -> int:
             synchroniser(db, civilisationID)
         if notifier:
             for cession, texte in textes:
+                _annoncer_cession(db, cession, "⚖️ Cession terminée", "la cession est arrivée à son terme")
                 for civilisationID in (cession.cedant_id, cession.acheteur_id):
                     _notifier_commerce(db, None, civilisationID, "Cession terminée", texte)
         return len(echues)

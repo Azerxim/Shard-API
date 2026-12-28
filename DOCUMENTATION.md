@@ -103,7 +103,8 @@ Aucun de ces deux fichiers n'est versionné : ils contiennent des secrets.
 | `platforms.discord.site_url` | URL du site, pour les liens des annonces |
 | `platforms.discord.channels.guerres` | Salon des annonces de guerre |
 | `platforms.discord.channels.actions` | Salon des révélations d'actions secrètes (facultatif) |
-| `platforms.discord.channels.marches` / `.fermes` | Salons des foires et des déclarations de fermes (facultatifs) |
+| `platforms.discord.channels.marches` | Salon des foires, des petites annonces, des contrats et des cessions d'items (facultatif) |
+| `platforms.discord.channels.fermes` | Salon des déclarations de fermes (facultatif) |
 | `platforms.discord.channels.lignees` | Salon des fondations de maisons nobles et des mariages (facultatif) |
 | `platforms.discord.channels.taverne` / `.rumeurs` / `.diplomatie` | Salons lus par la bibliothèque, en lecture seule (facultatifs) ; `diplomatie` est un forum. Le bot doit pouvoir les voir et lire leur historique |
 | `platforms.discord.channels.evenements` | Salon des annonces du calendrier (facultatif) ; les événements programmés du serveur demandent au bot la permission « Gérer les événements » |
@@ -711,6 +712,17 @@ pas), et classe les articles en stock d'abord, puis du moins cher au plus cher �
 | POST / DELETE | `/appareils`, `/appareils/{ID}` | U | Abonne un navigateur (Web Push : `{ endpoint, p256dh, auth, nom? }`) ou le retire |
 | GET | `/abonnements` | U | Fiches suivies |
 | GET / PUT / DELETE | `/abonnements/{type}/{ID}` | U | Suit-on la fiche, la suivre, ne plus la suivre (civilisation, religion, commerce, alliance, maison, guerre, journal, recueil) |
+
+### Salon Discord des échanges
+
+Dans `platforms.discord.channels.marches`, seulement ce qui est public (rien d'une civilisation privée, pas de nom de ville
+privée, aucun motif) :
+
+- petite annonce publiée, modifiée ou retirée ; les réponses n'y paraissent pas ;
+- contrat proposé, accepté, abandonné, rempli ou annulé ; en réponse à une annonce, seulement une fois accepté ;
+- cession faite, révoquée ou terminée.
+
+Les notifications personnelles (site, message privé Discord, appareils) sont inchangées.
 
 ### Petites annonces — `/api/annonces`
 

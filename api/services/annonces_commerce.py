@@ -9,6 +9,8 @@ Petites annonces entre civilisations : « cherche 4 pains », « offre 6 fers »
   sans liaison commerciale. Le contrat accepté conclut l'annonce ; l'annonce retirée ou conclue clôt les autres.
 - La cession elle-même garde ses règles (liaison commerciale, items libres, date de fin). C'est toujours celle qui cède
   qui la fait : l'annonceur pour une offre, l'intéressé pour une demande. Une cession faite depuis l'annonce la conclut.
+- Publiée, modifiée ou retirée, l'annonce paraît dans le salon Discord « marches ». Les réponses, privées, n'y sont pas ;
+  conclue, c'est la cession ou le contrat qui y paraît.
 """
 import datetime as dt
 
@@ -16,7 +18,7 @@ from fastapi import HTTPException
 from sqlmodel import Session, col, select
 
 from ..db import models
-from . import crud, crud_contrats, crud_notifications
+from . import annonces, crud, crud_contrats, crud_notifications
 from .crud_conflits import _user_summary, is_moderateur
 from .score_rp import catalogue as cat, service
 
@@ -34,6 +36,19 @@ def _reponses(db: Session, annonceID: int):
 def _texte(annonce: models.AnnoncesCommerce) -> str:
     prix = f", prix de départ : {service.prix_texte(annonce.prix_petits)}" if annonce.prix_petits else ""
     return f"{SENS[annonce.sens]} {annonce.nombre} × {service.label_item(annonce.item)}{prix}"
+
+def _annoncer_discord(db: Session, annonce: models.AnnoncesCommerce, titre: str, retiree: bool = False):
+    """Salon Discord « marches » ; rien pour une civilisation privée, dont les annonces ne se lisent pas sur le site."""
+    civilisation = crud.get_civilisation_by_id(db, annonce.civilisation_id)
+    if not civilisation or civilisation.is_public is False:
+        return
+    champs = [] if retiree else [
+        annonces.champ("Prix de départ", service.prix_texte(annonce.prix_petits) if annonce.prix_petits else None),
+        annonces.champ("Ouverte jusqu'au", annonce.expire_at.strftime("%d/%m/%Y")),
+        annonces.champ("Message", annonce.message, en_ligne=False),
+    ]
+    annonces.annoncer("marches", titre, f"**{civilisation.title}** {SENS[annonce.sens]} **{annonce.nombre} × {service.label_item(annonce.item)}**.",
+                      "/annonces-et-contrats" if retiree else f"/annonces-et-contrats#annonce-{annonce.id}", champs, annonces.GRIS if retiree else None)
 
 def _dirige(db: Session, user, annonce: models.AnnoncesCommerce) -> bool:
     return user.id in crud_notifications.gestionnaires(db, "civilisation", annonce.civilisation_id)
@@ -133,6 +148,7 @@ def publier(db: Session, user, body: dict) -> dict:
     db.add(annonce)
     db.commit()
     db.refresh(annonce)
+    _annoncer_discord(db, annonce, "📢 Nouvelle annonce")
     return _infos(db, user, annonce)
 
 def modifier(db: Session, user, ID: int, body: dict) -> dict:
@@ -151,6 +167,7 @@ def modifier(db: Session, user, ID: int, body: dict) -> dict:
         setattr(annonce, cle, valeur)
     db.add(annonce)
     db.commit()
+    _annoncer_discord(db, annonce, "📢 Annonce modifiée")
     for r in reponses:
         auteurs |= crud_notifications.gestionnaires(db, "civilisation", r.civilisation_id) if r.civilisation_id else {r.created_by}
     civilisation = service._civilisation_courte(db, annonce.civilisation_id)
@@ -209,6 +226,7 @@ def fermer(db: Session, user, ID: int) -> dict:
         db.add(annonce)
         db.commit()
         crud_contrats.clore_propositions(db, annonce.id, "L'annonce a été retirée")
+        _annoncer_discord(db, annonce, "📢 Annonce retirée", retiree=True)
     return {"resultat": "Annonce retirée"}
 
 def conclure(db: Session, ID: int, cedantID: int, acheteurID: int, item: str):
