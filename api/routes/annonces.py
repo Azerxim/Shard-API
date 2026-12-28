@@ -24,10 +24,19 @@ class AnnonceCreate(BaseModel):
     sens: str                       # cherche ou offre
     item: str
     nombre: int = 1
+    prix_petits: int | None = None  # prix de départ du tout, en petits tetras
+    message: str | None = None
+
+class AnnonceUpdate(BaseModel):
+    sens: str
+    item: str
+    nombre: int
+    prix_petits: int | None = None
     message: str | None = None
 
 class Reponse(BaseModel):
-    civilisation_id: int
+    civilisation_id: int | None = None      # vide : le joueur répond en son nom
+    message: str | None = None
 
 @router.get("/list")
 def read_annonces(viewer: Viewer, db: Session = Depends(get_db)):
@@ -37,13 +46,17 @@ def read_annonces(viewer: Viewer, db: Session = Depends(get_db)):
 def create_annonce(body: AnnonceCreate, current_user: CurrentUser, db: Session = Depends(get_db)):
     return _json(annonces_commerce.publier(db, current_user, body.model_dump()))
 
+@router.put("/{AnnonceID}")
+def update_annonce(AnnonceID: int, body: AnnonceUpdate, current_user: CurrentUser, db: Session = Depends(get_db)):
+    return _json(annonces_commerce.modifier(db, current_user, AnnonceID, body.model_dump()))
+
 @router.post("/{AnnonceID}/repondre")
 def repondre_annonce(AnnonceID: int, body: Reponse, current_user: CurrentUser, db: Session = Depends(get_db)):
-    return _json(annonces_commerce.repondre(db, current_user, AnnonceID, body.civilisation_id))
+    return _json(annonces_commerce.repondre(db, current_user, AnnonceID, body.civilisation_id, body.message))
 
-@router.delete("/{AnnonceID}/reponses/{CivilisationID}")
-def delete_reponse(AnnonceID: int, CivilisationID: int, current_user: CurrentUser, db: Session = Depends(get_db)):
-    return _json(annonces_commerce.retirer_reponse(db, current_user, AnnonceID, CivilisationID))
+@router.delete("/{AnnonceID}/reponses/{ReponseID}")
+def delete_reponse(AnnonceID: int, ReponseID: int, current_user: CurrentUser, db: Session = Depends(get_db)):
+    return _json(annonces_commerce.retirer_reponse(db, current_user, AnnonceID, ReponseID))
 
 @router.delete("/{AnnonceID}")
 def delete_annonce(AnnonceID: int, current_user: CurrentUser, db: Session = Depends(get_db)):

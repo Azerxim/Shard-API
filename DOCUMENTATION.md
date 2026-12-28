@@ -129,6 +129,7 @@ chez le fournisseur (Discord Developer Portal, Azure).
 | `SHARD_MONDE_KEY` | Remplace `platforms.monde.key` |
 | `SHARD_PLAYERDB_URL` | Autre service que playerdb.co pour les pseudos |
 | `SHARD_FAKE_JOURNAL_MESSAGES` | Lit les messages des journaux dans ce fichier JSON au lieu de Discord |
+| `SHARD_SUIVI_JOURNAUX_SECONDES` | Intervalle entre deux relevés des journaux suivis (300 par défaut) |
 | `SHARD_SALONS_LECTURE` | Identifiants des salons lus par la bibliothèque, en JSON `{ "taverne": "<id>", … }`, à la place de `platforms.discord.channels` |
 | `SHARD_FAKE_FORUM_THREADS` | Lit les fils des forums dans ce fichier JSON `{ "<id du forum>": [fils] }` au lieu de Discord ; leurs messages sont lus dans `SHARD_FAKE_JOURNAL_MESSAGES` |
 | `SHARD_FAKE_DISCORD_CHANNELS` | Salons Discord des journaux lus et modifiés dans ce fichier JSON `{ "<id>": { name, category_id, type } }` au lieu de Discord (création, liaison, déplacement, suppression) |
@@ -384,8 +385,10 @@ Toutes les tables ont une clé `id` entière. Les dates de création sont rempli
 | `civilisationreleves` | Relevé quotidien d'une civilisation : `jour`, `date_rp`, `habitants`, `soldats`, `batiments`, `villes` |
 | `annoncescommerce`, `annoncesreponses` | Petites annonces (`sens`, `item`, `nombre`, `status`, `expire_at`) et civilisations intéressées |
 | `commerceventes` | Vente notée par un commerce : `article`, `quantite`, `prix_petits` (total), `acheteur`, `date_rp` |
-| `contrats` | Contrat entre joueurs : `recompense_petits`, `status` (`ouvert`, `en_cours`, `a_confirmer`, `rempli`, `annule`), auteur et preneur |
+| `contrats` | Contrat entre joueurs : `recompense_petits`, `status` (`ouvert`, `en_cours`, `a_confirmer`, `rempli`, `annule`), auteur et preneur ; `annonce_id` (réponse à une petite annonce), `auteur_execute` (l'auteur livre, le preneur paie) |
 | `abonnements`, `notificationpreferences`, `pushappareils`, `pushcles` | Fiches suivies, canaux choisis, navigateurs abonnés, clés d'envoi |
+| `journauxsuivis` | Dernier message Discord annoncé aux abonnés d'un journal |
+| `recueils`, `recueilsecrits` | Recueil (`title`, `description`, `icon`, `color`, `is_public`, `officiel`, auteur) et ses écrits dans l'ordre : `support` (`livre`, `journal`, `message`), `ecrit_id`, `note`, et pour un message ce qui en est gardé |
 
 ### Personnages
 
@@ -403,6 +406,8 @@ Toutes les tables ont une clé `id` entière. Les dates de création sont rempli
 | --- | --- |
 | `dimensions` | `title`, `link` (nom de la carte dans ShardUI-2-Maps, ex. `tetrago`), `description` |
 | `cartographie` | Forme sur la carte : `type` (`civilisation`, `ville`, `quartier`, `guerre`), `type_id`, `dimension_id`, `shape_type`, `coordinates` (JSON, format Leaflet `[-z, x]`), `color` (vide : couleur de la civilisation ou du type), `text`, `text_size` (texte : 8 à 64 px, vide = 13) `text_background` (texte : avec ou sans fond sombre, vide = avec) et `text_zoom` (texte : zoom où il a sa taille, -10 à 10, vide = 0) et `text_fixed` (texte figé : collé à la carte, il grossit aussi en zoomant) |
+| `tracesperiodes` | État d'une frontière entre deux dates RP : `cartographie_id`, `type`, `type_id`, `debut` (vide : depuis la fondation), `fin` (vide : tracé en cours) ; forme, dimension et couleur gardées une fois l'état passé |
+| `villesrattachements` | Civilisation quittée par une ville : `ville_id`, `civilisation_id`, titre et couleur gardés, `fin` (date RP du départ) |
 
 ### Statistiques du monde
 
@@ -488,6 +493,20 @@ Les réponses n'ont pas toutes le même format : selon les routes, le statut est
 | GET | `/citations/{support}/{ecritID}` | — (U facultatif) | Faits des chroniques qui citent l'écrit : `[{ id, support, extrait, message_id, ecrit: { id, title, author, categorie, mode_lecture }, chapitre: { id, titre, numero }?, fait: { id, title, date_rp } }]` |
 | POST | `/citations` | Modérateur RP | `{ support, ecrit_id, contenu_id? (livre), message_id? (journal), extrait? (1500 car.), fait_id \| fait: { title, date_rp, description } }` : cite l'écrit dans un fait existant ou dans un nouveau fait |
 | DELETE | `/citations/{citationID}` | Modérateur RP | Retire la citation (le fait et l'écrit restent) |
+
+Recueils — `/api/bibliotheque/recueils` (`services/recueils.py`) :
+
+| Méthode | Chemin | Droits | Description |
+| --- | --- | --- | --- |
+| GET | `/list`, `/read/{ID}` | — (U facultatif) | Recueils visibles ; la fiche ajoute `ecrits`, réduits à ceux que le demandeur peut lire |
+| GET | `/ecrit/{support}/{ecritID}` | — (U facultatif) | Recueils où figure un livre ou un journal (ou un de ses messages) |
+| POST | `/create` | U (`officiel` : modérateur RP) | `{ title, description?, icon?, color?, is_public?, officiel? }` ; 50 par joueur |
+| PUT / DELETE | `/update/{ID}`, `/delete/{ID}` | Tient le recueil | Modifie ou supprime le recueil |
+| POST | `/{ID}/ecrits` | Tient le recueil et peut lire l'écrit | `{ support, ecrit_id, message_id?, note? }` ; le message est relu par l'API ; 200 écrits par recueil |
+| PUT | `/{ID}/ordre` | Tient le recueil | `{ ids }` : tous ses éléments, dans le nouvel ordre |
+| PUT / DELETE | `/ecrits/{elementID}` | Tient le recueil | Change la note, ou retire l'écrit |
+
+Tient le recueil : son auteur, un administrateur, et tout modérateur RP pour un recueil `officiel`.
 
 Règle livre : son auteur, un co-auteur, le Fondateur ou un Admin de l'une des civilisations liées, ou un administrateur.
 Les autres liens (religion, commerce, alliance, personnage) ne donnent aucun droit sur le livre. Co-auteurs
@@ -691,16 +710,17 @@ pas), et classe les articles en stock d'abord, puis du moins cher au plus cher �
 | PUT | `/preferences/{famille}` | U | Canaux d'une famille : `{ site?, discord?, telephone? }` |
 | POST / DELETE | `/appareils`, `/appareils/{ID}` | U | Abonne un navigateur (Web Push : `{ endpoint, p256dh, auth, nom? }`) ou le retire |
 | GET | `/abonnements` | U | Fiches suivies |
-| GET / PUT / DELETE | `/abonnements/{type}/{ID}` | U | Suit-on la fiche, la suivre, ne plus la suivre (civilisation, religion, commerce, alliance, maison, guerre) |
+| GET / PUT / DELETE | `/abonnements/{type}/{ID}` | U | Suit-on la fiche, la suivre, ne plus la suivre (civilisation, religion, commerce, alliance, maison, guerre, journal, recueil) |
 
 ### Petites annonces — `/api/annonces`
 
 | Méthode | Chemin | Droits | Description |
 | --- | --- | --- | --- |
-| GET | `/list` | — | Annonces ouvertes des civilisations publiques ; `reponses` : seulement pour les deux côtés |
-| POST | `/create` | Dirigeants de la civilisation | `{ civilisation_id, sens: cherche ou offre, item, nombre, message? }` ; ouverte 14 jours, 10 au plus par civilisation |
-| POST | `/{ID}/repondre` | Dirigeants d'une autre civilisation | `{ civilisation_id }` ; renvoie aussi `liaison` (la cession est possible) |
-| DELETE | `/{ID}/reponses/{CivilisationID}` | Dirigeants de cette civilisation | Se retirer |
+| GET | `/list` | — | Annonces ouvertes des civilisations publiques ; `reponses` et `contrats` (contrats proposés en réponse) : seulement pour les deux côtés ; `peut_proposer_contrat` |
+| POST | `/create` | Dirigeants de la civilisation | `{ civilisation_id, sens: cherche ou offre, item, nombre, prix_petits?, message? }` ; `prix_petits` : prix de départ du tout, en petits tetras ; ouverte 14 jours, 10 au plus par civilisation |
+| PUT | `/{ID}` | Dirigeants, modérateurs RP | `{ sens, item, nombre, prix_petits?, message? }` ; `sens` et `item` figés dès qu'on y a répondu (message ou contrat en attente) ; ceux qui ont répondu sont prévenus |
+| POST | `/{ID}/repondre` | U | `{ civilisation_id?, message? }` : au nom d'une autre civilisation qu'il dirige, sinon en son nom (message obligatoire ; pas pour les dirigeants de l'annonce) ; répondre à nouveau remplace le message ; renvoie aussi `liaison` (la cession est possible) |
+| DELETE | `/{ID}/reponses/{ReponseID}` | Celui qui a répondu, ou les dirigeants de la civilisation qui a répondu | Retirer sa réponse |
 | DELETE | `/{ID}` | Dirigeants, modérateurs RP | Retire l'annonce |
 
 ### Contrats — `/api/contrats`
@@ -708,8 +728,8 @@ pas), et classe les articles en stock d'abord, puis du moins cher au plus cher �
 | Méthode | Chemin | Droits | Description |
 | --- | --- | --- | --- |
 | GET | `/list` | — | Contrats en vie et 50 derniers clos ; `actions` : ce que peut faire le joueur connecté |
-| POST / PUT | `/create`, `/{ID}` | U / auteur, tant qu'il est ouvert | `{ title, description, type, recompense_petits, ville_id?, fin_rp?, personnage_id? }` |
-| POST | `/{ID}/{action}` | Selon l'action | `accepter`, `terminer`, `abandonner` (preneur) ; `confirmer`, `renvoyer`, `annuler` (auteur ; `annuler` aussi pour les modérateurs RP) ; `{ motif?, personnage_id? }` |
+| POST / PUT | `/create`, `/{ID}` | U / auteur, tant qu'il est ouvert | `{ title, description, type, recompense_petits, ville_id?, fin_rp?, personnage_id?, annonce_id?, auteur_execute? }` ; `auteur_execute` (création, sans annonce) : l'auteur livre et se fait payer ; `annonce_id` : réponse à une petite annonce, par tout joueur sauf ses dirigeants (une à la fois) |
+| POST | `/{ID}/{action}` | Selon l'action | `accepter`, `abandonner` (preneur) ; `terminer` (celui qui fait le travail) ; `confirmer`, `renvoyer` (celui qui paie) ; `annuler` (auteur, modérateurs RP) ; réponse à une annonce : `accepter` ou `refuser`, par ses dirigeants. L'auteur paie, sauf s'il répond à une annonce « cherche » (`auteur_execute`) ; `{ motif?, personnage_id? }` |
 
 ### Registre des ventes — `/api/ventes`
 
@@ -748,6 +768,7 @@ pas), et classe les articles en stock d'abord, puis du moins cher au plus cher �
 | Méthode | Chemin | Droits | Description |
 | --- | --- | --- | --- |
 | GET | `/list` | — | Formes (`skip`, `limit`) |
+| GET | `/frontieres/{Dimension}` | — | Frontières au fil du temps : fiches publiques et tracés, présents et passés, avec leurs dates RP (`Dimension` : lien, ex. `tetrago`) |
 | GET | `/id/{CartographieID}` | — | Une forme |
 | GET | `/entity/{Type}/{TypeID}` | — | Formes d'une entité |
 | GET | `/types` | — | `["civilisation", "ville", "quartier", "guerre", "destructible", "commerciale"]` |
@@ -761,12 +782,20 @@ pas), et classe les articles en stock d'abord, puis du moins cher au plus cher �
 | PUT | `/dimensions/update` | A | Met à jour (`id` dans le corps) |
 | DELETE | `/dimensions/delete?DimensionID=` | A | Supprime |
 
+**Frontières au fil du temps** (`services/frontieres.py`, vue `frontieres` de Shard-Maps) : chaque frontière modifiée ou
+effacée garde son ancien tracé dans `tracesperiodes`, et chaque ville qui change de civilisation l'ancienne dans
+`villesrattachements`. Le premier tracé d'une fiche vaut depuis sa fondation, un tracé ajouté plus tard à partir de ce
+jour RP ; une retouche dans les 7 heures réelles (un mois RP) corrige le tracé sans créer d'état passé. Les tracés
+modifiés avant l'ajout de ces tables (2026-12-27) ne sont pas retrouvables : leur forme n'était pas conservée. Une fiche
+supprimée emporte son passé. Fondation inconnue : date de la fiche parente, puis jour RP de l'inscription (`estimee`).
+
 Droits de la cartographie : Fondateur/Admin de la civilisation propriétaire (celle de la ville ou du quartier),
 ou administrateur ; pour `guerre`, chefs de camp et modérateurs RP d'une guerre **en cours** ; pour `destructible`
 (bâtiments en `Marker`, zones en `Polygon`, qu'une guerre RP autorise à détruire ; `type_id` = ville), les modérateurs
 RP en plus des dirigeants de la civilisation. Ces formes sont supprimées avec la ville. `commerciale` : marchés et
 quartiers marchands d'une ville (`type_id` = ville, polygones nommés), mêmes droits que les frontières de la ville,
-supprimés avec elle ; leurs boutiques sont les magasins situés à l'intérieur (calculées par le site et la carte).
+supprimés avec elle ; en tracer une demande un bâtiment « Marché » dans la ville, dont le dernier ne se supprime
+plus tant qu'il reste une zone ; leurs boutiques sont les magasins situés à l'intérieur (calculées par le site et la carte).
 
 ### Marchés et foires — `/api/marches`
 
@@ -851,7 +880,7 @@ ville supprimée est simplement détachée.
 | GET | `/civilisation/{CivilisationID}` | — (détails : membres et modération) | Totaux de la civilisation et tableau par ville ; détails : inventaire de chaque réseau et alertes |
 | GET | `/armees` | — | `{ id de ville: soldats }` des villes publiques des civilisations publiques (popups de Shard-Maps) |
 | GET | `/civilisation/{CivilisationID}/evolution` | — (civilisation privée : ses membres) | Un relevé par jour réel : habitants, soldats, bâtiments, villes |
-| POST | `/batiments` | Dirigeants de la civilisation, modérateurs RP, admins | Déclare `{ ville_id, type, nom, religion_id?, commerce_id?, animaux?, interieur_remparts? }` ; `commerce_id` : commerce qui exploite une source (facultatif, sans effet sur le score), à choisir parmi ceux que l'on dirige (tous pour la modération et les admins) |
+| POST | `/batiments` | Dirigeants de la civilisation, modérateurs RP, admins | Déclare `{ ville_id, type, nom, religion_id?, commerce_id?, animaux?, nombre?, interieur_remparts? }` ; `nombre` : bateaux d'un port ou commerces d'un marché (0 à 999, sans effet sur le score) ; `commerce_id` : commerce qui exploite une source (facultatif, sans effet sur le score), à choisir parmi ceux que l'on dirige (tous pour la modération et les admins) |
 | PUT / DELETE | `/batiments/{ID}` | Idem | Modifie (ni type ni ville) ou supprime |
 | GET | `/commerce/{ID}/sources` | Public (production : membres du commerce ou de la civilisation) | Sources qu'exploite un commerce : `{ peut_retirer, sources }` |
 | DELETE | `/batiments/{ID}/commerce` | Fondateur et Admins du commerce, modérateurs RP, admins | Le commerce cesse d'exploiter la source |
@@ -862,9 +891,9 @@ ville supprimée est simplement détachée.
 | PUT / DELETE | `/connexions/{ID}` | Dirigeants des deux côtés, modérateurs RP | Modifie (ni type ni villes) ou supprime ; `?depuis=` : ville dont renvoyer le score |
 | POST | `/connexions/{ID}/accepter\|refuser` | Dirigeants de l'autre civilisation | Réponse à une proposition |
 | POST | `/connexions/{ID}/couper\|rouvrir` | Un des deux côtés ; seul celui qui a coupé rouvre | |
-| GET | `/civilisation/{CivilisationID}/commerce` | Membres, modérateurs RP | Partenaires reliés par une liaison commerciale (et leurs villes), items libres de chaque réseau (`offres`), cessions données, reçues et closes |
-| POST | `/cessions` | Dirigeants du cédant, modérateurs RP | `{ ville_id, acheteur_id, acheteur_ville_id?, item, nombre, fin_rp }` : cède des items libres du réseau de `ville_id` jusqu'à la date RP `fin_rp` |
-| POST | `/cessions/{ID}/annuler` | Dirigeants de l'acheteur, modérateurs RP | L'acheteur y renonce ; le cédant attend la date fixée |
+| GET | `/civilisation/{CivilisationID}/commerce` | Membres, modérateurs RP | Partenaires reliés par une liaison commerciale (et leurs villes), items libres de chaque réseau (`offres`), ses `villes`, routes commerciales proposées sans réponse (`propositions` : `recue`, `peut_agir`), cessions données, reçues et closes |
+| POST | `/cessions` | Dirigeants du cédant, modérateurs RP | `{ ville_id, acheteur_id, acheteur_ville_id?, item, nombre, fin_rp, prix_petits? }` (prix du tout, en petits tetras, payé en jeu) : cède des items libres du réseau de `ville_id` jusqu'à la date RP `fin_rp` |
+| POST | `/cessions/{ID}/revoquer` | Dirigeants des deux civilisations, modérateurs RP | `{ motif }` (obligatoire, 500 caractères au plus) : met fin à la cession avant son terme ; l'autre civilisation reçoit le motif par notification. `?depuis=` : civilisation qui agit, dont renvoyer le commerce |
 | GET | `/admin/catalogue` | Admins | Catalogue pour la page « Bâtiments du score RP » : bâtiments (origine, modifié, déclarés, requis), bâtiments retirés, items bruts, finis et complexes (origine, modifié, `produit_par`, `ingredient_de`, `utilise`), espèces du pâturage, taux |
 | POST | `/admin/batiments` | Admins | Ajoute un type `{ type, label, categorie, points?, limite?, produit?, especes?, places?, recettes?, production_max?, emplacements?, item?, effet? }` ; `recettes` d'un atelier : `{ item produit: { ingrédient: nombre } }`, un ingrédient `a\|b` se prend au choix |
 | PUT / DELETE | `/admin/batiments/{Type}` | Admins | Modifie (pas la catégorie) ou supprime (refusé si déclaré dans une ville ou nécessaire aux règles) |
@@ -880,7 +909,9 @@ Catalogue administré : `score_rp/catalogue.py` donne les valeurs de base ; les 
 `scorereglages` (taux) les ajustent, relues avant chaque requête
 (`service.rafraichir_catalogue`, avec les monuments retenus). Une source, un atelier ou un bâtiment qui reçoit des
 items peut avoir son propre taux (`places`, `production_max`, `emplacements`), sinon le taux général. Chaque source et
-chaque atelier retire `cout_civil` UC à sa ville (ses travailleurs) ; les UC d'une ville ne descendent pas sous zéro. Baisser un taux ne supprime rien : ce qui ne peut plus être
+chaque atelier retire `cout_civil` UC à sa ville (ses travailleurs) ; les UC d'une ville ne descendent pas sous zéro. `UC` compte donc les habitants libres et `UC_total` tous les habitants,
+travailleurs compris (scores d'une ville, d'une civilisation et d'un groupe). Le plafond des soldats (`plafond_UM`) vaut
+100 % des `UC_total` du groupe (`PLAFOND_SOLDATS`). Baisser un taux ne supprime rien : ce qui ne peut plus être
 produit passe en manque.
 
 Désactivés : la table `scorecatalogueinactifs` (`genre` : batiment ou item, `cle`). Un bâtiment ou un item ajouté y entre
@@ -1055,9 +1086,9 @@ ceux d'une alliance, les gestionnaires de sa civilisation chef de file ; ceux d'
 | `decision` | Déclaration refusée, ferme validée ou à corriger, piège jugé | Le demandeur (ou les auteurs de l'action) |
 | `guerre` | Guerre validée, guerre terminée | Gestionnaires des belligérants engagés (et le déclarant à la validation) |
 | `evenement` | Événement du calendrier annulé | Joueurs inscrits |
-| `annonce` | Réponse à une petite annonce | Gestionnaires de la civilisation qui l'a publiée |
-| `contrat` | Contrat accepté, annoncé fait, confirmé, renvoyé, abandonné, annulé | L'autre partie |
-| `suivi` | Fait public d'une fiche suivie : ville fondée, guerre (début, faits, fin), alliance rejointe, scrutin, foire, événement, mariage, magasin | Ceux qui la suivent et peuvent la voir, sauf s'ils ont déjà reçu le fait comme dirigeants |
+| `annonce` | Réponse à une petite annonce / annonce modifiée | Gestionnaires de la civilisation qui l'a publiée / ceux qui y ont répondu |
+| `contrat` | Contrat proposé en réponse à une annonce (à ses dirigeants), accepté, refusé, clos sans suite, annoncé fait, confirmé, renvoyé, abandonné, annulé | L'autre partie |
+| `suivi` | Fait public d'une fiche suivie : ville fondée, guerre (début, faits, fin), alliance rejointe, scrutin, foire, événement, mariage, magasin ; nouveaux messages d'un journal (`suivi_journaux.py`, relevé toutes les 5 minutes) ; écrit ajouté à un recueil (une fois par heure au plus) | Ceux qui la suivent et peuvent la voir, sauf s'ils ont déjà reçu le fait comme dirigeants |
 | `mercenaires` | Compagnie engagée / contrat rompu | Gestionnaires de la civilisation qui loue / de l'employeur |
 
 Chaque joueur choisit ses canaux par famille de types (`envoi_notifications.py`) : le site, Discord (message privé du bot,
@@ -1152,9 +1183,11 @@ Implémentée dans `services/crud_nettoyage.py`, et rejouée au démarrage pour 
 | Organisateur d'un événement | L'événement garde son nom archivé (`organisateur_title`) |
 | Religion | Mêmes règles pour les guerres de religion |
 | Utilisateur | Refusée tant qu'il est Fondateur ; sinon personnages, adhésions, sessions et comptes liés supprimés, écrits conservés sans auteur |
-| Journal | Attributions des messages supprimées |
+| Journal | Attributions des messages et abonnements supprimés ; retiré des recueils, avec ses messages |
+| Livre | Retiré des recueils |
+| Utilisateur (recueils) | Recueils privés supprimés, les autres gardés sans auteur |
 | Fiche suivie | Abonnements supprimés |
-| Civilisation (échanges) | Relevés, petites annonces et réponses supprimés |
+| Civilisation (échanges) | Relevés, petites annonces et réponses supprimés ; contrats proposés en réponse clos, ceux acceptés gardés sans l'annonce |
 | Commerce (en plus) | Registre des ventes supprimé |
 | Ville, personnage (contrats) | Le contrat reste, sans eux |
 | Utilisateur (échanges) | Abonnements, préférences et appareils supprimés ; ses contrats ouverts ou en cours annulés, ceux qu'il avait acceptés rouverts |

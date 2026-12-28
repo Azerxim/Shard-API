@@ -145,6 +145,38 @@ class EcritsCoauteurs(SQLModel, table=True):
     added_by: int | None = Field(default=None, foreign_key="users.id")
     created_at: dt.datetime = Field(default_factory=dt.datetime.now)
 
+class Recueils(SQLModel, table=True):
+    # Sélection d'écrits composée par un joueur, ou par les modérateurs RP (officiel) : services/recueils.py
+    id: int | None = Field(default=None, primary_key=True)
+    user_id: int | None = Field(default=None, foreign_key="users.id", index=True)
+    title: str
+    description: str | None = Field(default=None)
+    icon: str | None = Field(default=None)
+    color: str | None = Field(default=None)
+    is_public: bool = Field(default=True)
+    officiel: bool = Field(default=False)
+    annonce_at: dt.datetime | None = Field(default=None)     # dernière notification aux abonnés
+    created_at: dt.datetime = Field(default_factory=dt.datetime.now)
+    updated_at: dt.datetime = Field(default_factory=dt.datetime.now)
+
+class RecueilsEcrits(SQLModel, table=True):
+    id: int | None = Field(default=None, primary_key=True)
+    recueil_id: int = Field(foreign_key="recueils.id", index=True)
+    support: str                                             # livre, journal ou message
+    ecrit_id: int = Field(index=True)                        # livre ou journal (celui du message)
+    message_id: str | None = Field(default=None)             # message : identifiant Discord, puis ce qui en est gardé
+    message_auteur: str | None = Field(default=None)
+    message_texte: str | None = Field(default=None)
+    message_date: str | None = Field(default=None)
+    note: str | None = Field(default=None)
+    ordre: int = Field(default=0)
+    created_at: dt.datetime = Field(default_factory=dt.datetime.now)
+
+class JournauxSuivis(SQLModel, table=True):
+    # Dernier message Discord annoncé aux abonnés d'un journal (services/suivi_journaux.py)
+    journal_id: int = Field(primary_key=True)
+    message_id: str
+
 ############### Civilisations ####################
 
 class CivilisationMembers(SQLModel, table=True):
@@ -632,6 +664,34 @@ class Cartographie(SQLModel, table=True):
     # Texte figé : collé à la carte, il grossit aussi en zoomant au-delà de text_zoom ; vide : il garde sa taille plus près
     text_fixed: bool | None = Field(default=None)
 
+
+class TracesPeriodes(SQLModel, table=True):
+    # État d'une frontière (civilisation, ville, quartier) entre deux dates RP, pour les frontières au fil du temps
+    # (services/frontieres.py). Pas de clé étrangère : le passé d'un tracé effacé reste
+    id: int | None = Field(default=None, primary_key=True)
+    cartographie_id: int = Field(index=True)
+    type: str
+    type_id: int = Field(index=True)
+    debut: dt.date | None = Field(default=None)        # date RP ; vide : depuis la fondation
+    fin: dt.date | None = Field(default=None)          # date RP ; vide : tracé en cours, sa forme est dans cartographie
+    dimension_id: int | None = Field(default=None)     # la suite n'est remplie que pour un état passé
+    shape_type: str | None = Field(default=None)
+    coordinates: str | None = Field(default=None)
+    color: str | None = Field(default=None)
+    created_at: dt.datetime = Field(default_factory=dt.datetime.now)
+
+
+class VillesRattachements(SQLModel, table=True):
+    # Civilisation qu'une ville a quittée pour une autre (services/frontieres.py) ; titre et couleur gardés si elle disparaît
+    id: int | None = Field(default=None, primary_key=True)
+    ville_id: int = Field(index=True)
+    civilisation_id: int
+    civilisation_title: str | None = Field(default=None)
+    civilisation_color: str | None = Field(default=None)
+    fin: dt.date                                       # date RP du départ
+    created_at: dt.datetime = Field(default_factory=dt.datetime.now)
+
+
 class MarcheJours(SQLModel, table=True):
     # Jours d'ouverture d'une zone commerciale (cartographie de type "commerciale"), voir services/crud_marches.py
     id: int | None = Field(default=None, primary_key=True)
@@ -991,6 +1051,7 @@ class ScoreBatiments(SQLModel, table=True):
     religion_id: int | None = Field(default=None, foreign_key="religions.id")  # bâtiment religieux seulement
     commerce_id: int | None = Field(default=None, foreign_key="commerces.id")  # source seulement, facultatif : qui l'exploite
     animaux: str | None = Field(default=None)           # pâturage seulement, JSON : { "moutons": 6, "vaches": 4 }
+    nombre: int | None = Field(default=None)            # catalogue.COMPTES : bateaux d'un port, commerces d'un marché (facultatif, RP)
     interieur_remparts: bool | None = Field(default=None)  # si la ville a des remparts : protégé de l'occupation
     # Occupation déclarée par l'attaquant d'une guerre en cours (lot 8) : 50 % des points, items à +1
     occupe_par: int | None = Field(default=None, foreign_key="civilisations.id")
@@ -1098,9 +1159,12 @@ class ScoreCessions(SQLModel, table=True):
     cedant_ville_id: int | None = Field(default=None, foreign_key="villes.id")    # réseau d'où partent les items
     acheteur_ville_id: int | None = Field(default=None, foreign_key="villes.id")  # réseau où ils arrivent
     nombre: int = Field(default=1)                      # items cédés
+    prix_petits: int | None = Field(default=None)       # prix du tout en petits tetras, facultatif, payé en jeu
     fin_rp: dt.date | None = Field(default=None)        # date RP de fin, fixée par le cédant
     fin_at: dt.datetime | None = Field(default=None)    # même échéance en temps réel (services/temporalite.py)
-    status: str = Field(default="active")               # active, terminee, annulee
+    status: str = Field(default="active")               # active, terminee, annulee (révoquée avant son terme)
+    revoque_par: str | None = Field(default=None)       # révoquée : côté qui l'a fait (cedant, acheteur, moderation)
+    motif: str | None = Field(default=None)             # révoquée : pourquoi (lu par les membres des deux civilisations)
     created_by: int | None = Field(default=None, foreign_key="users.id")
     created_at: dt.datetime = Field(default_factory=dt.datetime.now)
 
@@ -1161,6 +1225,7 @@ class AnnoncesCommerce(SQLModel, table=True):
     sens: str                                           # cherche ou offre
     item: str                                           # clé du catalogue du score RP
     nombre: int = Field(default=1)
+    prix_petits: int | None = Field(default=None)       # prix de départ du tout, en petits tetras (facultatif)
     message: str | None = Field(default=None)
     status: str = Field(default="ouverte")              # ouverte, close (retirée) ou conclue (cession faite)
     created_by: int | None = Field(default=None, foreign_key="users.id")
@@ -1168,10 +1233,11 @@ class AnnoncesCommerce(SQLModel, table=True):
     expire_at: dt.datetime
 
 class AnnoncesReponses(SQLModel, table=True):
-    # Civilisation intéressée par une annonce
+    # Réponse à une annonce : d'une civilisation, ou d'un joueur en son nom propre (civilisation_id vide)
     id: int | None = Field(default=None, primary_key=True)
     annonce_id: int = Field(foreign_key="annoncescommerce.id", index=True)
-    civilisation_id: int = Field(foreign_key="civilisations.id", index=True)
+    civilisation_id: int | None = Field(default=None, foreign_key="civilisations.id", index=True)
+    message: str | None = Field(default=None)
     created_by: int | None = Field(default=None, foreign_key="users.id")
     created_at: dt.datetime = Field(default_factory=dt.datetime.now)
 
@@ -1201,6 +1267,8 @@ class Contrats(SQLModel, table=True):
     fin_rp: dt.date | None = Field(default=None)        # date RP limite, facultative
     status: str = Field(default="ouvert", index=True)   # ouvert, en_cours, a_confirmer, rempli ou annule
     note: str | None = Field(default=None)              # dernier motif : renvoi, abandon ou annulation
+    annonce_id: int | None = Field(default=None, foreign_key="annoncescommerce.id", index=True)  # réponse à une petite annonce
+    auteur_execute: bool = Field(default=False)         # l'auteur fait le travail et le preneur paie (annonce « cherche »)
     auteur_id: int | None = Field(default=None, foreign_key="users.id", index=True)
     auteur_personnage_id: int | None = Field(default=None, foreign_key="personnages.id")
     preneur_id: int | None = Field(default=None, foreign_key="users.id", index=True)

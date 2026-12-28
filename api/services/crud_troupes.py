@@ -3,7 +3,7 @@ Troupes des guerres : levées ville par ville, toujours sur un champ de bataille
 
 - Une civilisation engagée dans une guerre en cours lève des troupes dans ses villes (Fondateur ou Admin). Une ville
   fournit au plus autant de soldats que ses UM retenues du score RP (score_rp.service.armee_ville : casernes, tours,
-  forteresses et leurs chaînes, plafonnées à 75 % des UC), toutes guerres en cours et compagnies de mercenaires
+  forteresses et leurs chaînes, plafonnées à 100 % des UC totales), toutes guerres en cours et compagnies de mercenaires
   confondues : un soldat ne combat jamais en deux lieux à la fois (Codex, « Guerres & batailles »).
 - Une troupe mobilisée est soit sur un champ de bataille (une zone de conflit tracée pour la guerre), soit en
   mouvement, vers une zone de la guerre ou sans destination annoncée. Sans zone tracée, elle ne peut qu'être en mouvement.

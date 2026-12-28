@@ -2,7 +2,7 @@
 Conseils pour une ville, tirés de son score, de ses bâtiments et de l'inventaire de son réseau. Réservés, comme
 l'inventaire, à ceux qui voient les détails de la ville. Rien n'est déclaré à leur place : un conseil peut proposer
 d'ouvrir une fenêtre (action : { genre: declarer | production, type?, item?, batiment_id? }), de donner un item libre à un bâtiment
-(action : { genre: donner, batiment_id, item }) ou une page (lien). `item` : celui dont parle le conseil (son icône).
+(action : { genre: donner, batiment_id, item }). `item` : celui dont parle le conseil (son icône).
 """
 import math
 
@@ -39,8 +39,8 @@ def conseils(villeID: int, resultat: dict, etat, batiments: dict) -> list[dict]:
     """batiments : lignes scorebatiments par identifiant (toutes celles chargées)."""
     propositions = []
 
-    def proposer(cle, texte, action=None, lien=None, item=None):
-        propositions.append({"cle": cle, "texte": texte, "action": action, "lien": lien, "item": item})
+    def proposer(cle, texte, action=None, item=None):
+        propositions.append({"cle": cle, "texte": texte, "action": action, "item": item})
 
     score = resultat["villes"][villeID]
     reseau = next(r for r in resultat["inventaire"] if villeID in r["villes"])
@@ -118,5 +118,5 @@ def conseils(villeID: int, resultat: dict, etat, batiments: dict) -> list[dict]:
     sans_place = [i for i, n in a_placer.items() if n > 0 and not any(places.get(b.id, 0) > 0 and b.type in cat.item(i)["donne_a"] for b in du_reseau)]
     if sans_place:
         proposer("ceder", f"Aucun bâtiment n'a de place pour : {', '.join(_item(i) for i in sans_place[:3])}. Proposez-les à une autre civilisation.",
-                 lien="/petites-annonces")
+                 item=sans_place[0])
     return propositions[:CONSEILS_MAX]

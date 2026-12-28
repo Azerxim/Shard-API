@@ -31,7 +31,7 @@ Déroulé de `calculer` :
 4. Points d'un bâtiment = base (moins COUT_CIVIL UC pour une source ou un atelier, ses travailleurs) + items reçus
    (catalogue.valeur_item, moitié si dégradé) ; occupé, il ne rapporte que 50 %. Les UR vont à la religion du
    bâtiment.
-5. Totaux par ville, par groupe (UM plafonnées à 75 % des UC du groupe) et par civilisation ; inventaire de chaque
+5. Totaux par ville, par groupe (UM plafonnées à 100 % des UC totales du groupe, travailleurs compris) et par civilisation ; inventaire de chaque
    réseau ; état de chaque production, réception et cession.
 
 État d'une production, d'une réception ou d'une cession :
@@ -580,6 +580,7 @@ def calculer(etat: Etat) -> dict:
 
     # --- 5. Points des bâtiments et des villes ---
     villes = {ville_id: _vide() for ville_id in etat.villes}
+    travailleurs = {ville_id: 0.0 for ville_id in etat.villes}   # UC prises par les sources et les ateliers
     sortie_batiments = {}
     for b in batiments.values():
         if b.id not in actifs:
@@ -589,6 +590,7 @@ def calculer(etat: Etat) -> dict:
         total = _vide()
         _ajouter(total, points[b.id], b.religion_id, facteur)
         _ajouter_total(villes[b.ville_id], total)
+        travailleurs[b.ville_id] += cat.cout_civil(b.type) * facteur
         sortie = {"actif": True, "ville_id": b.ville_id, "points": _sortie(total), "occupe": b.occupe}
         if b.id in production_sources:
             sortie["production"] = production_sources[b.id]
@@ -603,7 +605,10 @@ def calculer(etat: Etat) -> dict:
 
     # Des travailleurs sans logements : aucun habitant, pas moins. Borné ville par ville, avant les réseaux et la
     # civilisation : une ville d'ateliers ne retire rien aux autres
-    for total in villes.values():
+    # UC_total : tous les habitants, ceux qui travaillent compris (UC : les habitants libres)
+    uc_totales = {}
+    for ville_id, total in villes.items():
+        uc_totales[ville_id] = total["UC"] + travailleurs[ville_id]
         total["UC"] = max(0, total["UC"])
 
     # --- 6. Groupes et plafond des soldats ---
@@ -625,7 +630,11 @@ def calculer(etat: Etat) -> dict:
             if autre != racine and ensemble[autre] == ensemble[racine]:
                 _ajouter_total(partages, propres[autre], cat.PART_PARTAGEE_OCCUPEE)
         _ajouter_total(effectif, partages)
-        plafond = cat.PLAFOND_SOLDATS * effectif["UC"]
+        # Le plafond compte tous les habitants, ceux qui travaillent compris : déclarer une mine ne retire pas de soldats
+        uc_effectif = sum(uc_totales[ville_id] for ville_id in liste)
+        uc_effectif += cat.PART_PARTAGEE_OCCUPEE * sum(uc_totales[ville_id] for ville_id, autre in composante.items()
+                                                       if autre != racine and ensemble[autre] == ensemble[racine])
+        plafond = cat.PLAFOND_SOLDATS * uc_effectif
         um_retenues = min(effectif["UM"], plafond)
         ratio_um[racine] = um_retenues / effectif["UM"] if effectif["UM"] else 1.0
         sortie_groupes.append({
@@ -634,18 +643,20 @@ def calculer(etat: Etat) -> dict:
             "villes": sorted(liste),
             "propres": _sortie(propres[racine]),
             "partages": _sortie(partages),
-            "total": _sortie(effectif),
+            "total": {**_sortie(effectif), "UC_total": _arrondi(uc_effectif)},
             "plafond_UM": _arrondi(plafond),
             "UM_retenues": _arrondi(um_retenues),
         })
 
     sortie_villes = {}
     civilisations: dict[int, dict] = {}
+    uc_civilisations: dict[int, float] = {}
     for ville_id, total in villes.items():
         um_retenues = total["UM"] * ratio_um[composante[ville_id]]
-        sortie_villes[ville_id] = {**_sortie(total), "UM_retenues": _arrondi(um_retenues), "groupe": composante[ville_id]}
+        sortie_villes[ville_id] = {**_sortie(total), "UC_total": _arrondi(uc_totales[ville_id]), "UM_retenues": _arrondi(um_retenues), "groupe": composante[ville_id]}
         civ = civilisations.setdefault(etat.villes[ville_id], _vide())
         _ajouter_total(civ, {"UC": total["UC"], "UM": um_retenues, "UR": total["UR"]})
+        uc_civilisations[etat.villes[ville_id]] = uc_civilisations.get(etat.villes[ville_id], 0) + uc_totales[ville_id]
 
     # --- 7. Inventaire de chaque réseau ---
     reseaux: dict[int, dict[str, dict]] = {racine: {} for racine in membres}
@@ -674,7 +685,8 @@ def calculer(etat: Etat) -> dict:
         "cessions": etats_cessions,
         "villes": sortie_villes,
         "groupes": sortie_groupes,
-        "civilisations": {civ_id: _sortie(total) for civ_id, total in civilisations.items()},
+        "civilisations": {civ_id: {**_sortie(total), "UC_total": _arrondi(uc_civilisations[civ_id])}
+                          for civ_id, total in civilisations.items()},
         "inventaire": sortie_inventaire,
         "mouvements": mouvements,
         "connexions": {c.id: {"valide": c.id in valides,

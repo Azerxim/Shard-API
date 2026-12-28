@@ -6,7 +6,7 @@ from fastapi.responses import JSONResponse, HTMLResponse, RedirectResponse, File
 from sqlmodel import Session
 
 from ..db import schemas
-from ..services import crud
+from ..services import crud, frontieres
 from ..db.database import get_db
 
 # Créer un routeur pour les routes utilisateur
@@ -18,6 +18,11 @@ router = APIRouter(prefix="/api/cartographie")
 def read_cartographies(skip: int = 0, limit: int = 100, db: Session = Depends(get_db)):
     result = crud.get_cartographies(db=db, skip=skip, limit=limit)
     return JSONResponse(content=jsonable_encoder(result))
+
+@router.get("/frontieres/{Dimension}", tags=["Cartographie"])
+def read_frontieres(Dimension: str, db: Session = Depends(get_db)):
+    # Frontières au fil du temps (Shard-Maps, vue « frontieres ») : fiches publiques et leurs tracés, avec leurs dates RP
+    return JSONResponse(content=jsonable_encoder(frontieres.chronologie(db, Dimension)))
 
 @router.get("/id/{CartographieID}", tags=["Cartographie"])
 def read_cartographie(CartographieID: int, db: Session = Depends(get_db)):

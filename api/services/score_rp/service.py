@@ -38,8 +38,8 @@ maritime avec un bateau dans son port), des items de l'inventaire d'un de ses r�
 (`temporalite.fin_de_jour_rp` en donne l'instant réel).
 - Les items quittent aussitôt l'inventaire du cédant (réservés avant ses propres demandes) et entrent dans celui du
   réseau de la ville d'arrivée de l'acheteur, qui s'en sert comme des siens.
-- L'acheteur peut renoncer à la cession à tout moment ; le cédant attend la fin qu'il a fixée, et ne peut pas supprimer
-  ce qui la fournit.
+- Chacune des deux civilisations peut révoquer la cession à tout moment, en expliquant pourquoi : l'autre en est
+  prévenue (`revoquer_cession`). Tant qu'elle court, le cédant ne peut pas supprimer ce qui la fournit.
 - À son terme, la cession est close au passage suivant (`cloturer_echues`, appelée à la lecture des scores : pas de
   tâche planifiée) ; d'ici là, le calcul l'ignore déjà (`charger` ne lit que les cessions en cours). Les deux
   civilisations sont prévenues.
@@ -73,6 +73,9 @@ from .calcul import Batiment, Cession, Connexion, Etat, Production, Reception, c
 NOM_MAX = 100
 ANIMAUX_MAX = 10000
 CONNEXIONS_ACTIVES = ("proposee", "ouverte", "coupee", "occupee")
+PRIX_MAX = 1_000_000                # petits tetras, cession ou annonce : garde-fou de saisie
+PETITS_PAR_TETRA = 8                # monnaie du serveur (crud_catalogue)
+MOTIF_CESSION_MAX = 500             # explication d'une cession révoquée
 CESSION_MAX = 100                   # items d'une cession : garde-fou de saisie
 
 
@@ -285,6 +288,7 @@ def _batiment_infos(b: models.ScoreBatiments, resultat: dict, etat: Etat, religi
         "religion": religions.get(b.religion_id),
         "commerce": (commerces or {}).get(b.commerce_id),
         "animaux": lire_animaux(b.animaux) or None,
+        "nombre": b.nombre,
         "interieur_remparts": b.interieur_remparts,
         "occupe": b.occupe_par is not None,
         "occupe_par": _civilisation_courte(db, b.occupe_par) if b.occupe_par and db else None,
@@ -449,7 +453,7 @@ def score_civilisation(db: Session, user, civilisationID: int) -> dict:
     # Les villes des civilisations liées par des cessions sont chargées aussi : seules les siennes s'affichent
     visibles = {v.id for v in villes.values() if v.civilisation_id == civilisationID and (details or _ville_visible(db, user, v))}
     religions = _religions(db, [b.religion_id for b in batiments.values()])
-    total = resultat["civilisations"].get(civilisationID) or {"UC": 0, "UM": 0, "UR": {}, "UR_total": 0}
+    total = resultat["civilisations"].get(civilisationID) or {"UC": 0, "UC_total": 0, "UM": 0, "UR": {}, "UR_total": 0}
     nombre = {}
     for b in batiments.values():
         nombre[b.ville_id] = nombre.get(b.ville_id, 0) + 1
@@ -462,7 +466,7 @@ def score_civilisation(db: Session, user, civilisationID: int) -> dict:
         "villes": [
             {"id": villeID, "title": villes[villeID].title, "is_capital": villes[villeID].is_capital,
              "batiments": nombre.get(villeID, 0), "groupe": score["groupe"],
-             **{cle: score[cle] for cle in ("UC", "UM", "UM_retenues", "UR_total")}}
+             **{cle: score[cle] for cle in ("UC", "UC_total", "UM", "UM_retenues", "UR_total")}}
             for villeID, score in sorted(resultat["villes"].items(), key=lambda e: villes[e[0]].title.lower())
             if villeID in visibles
         ],
@@ -491,9 +495,9 @@ def _nom(valeur, type_: str) -> str:
     return nom
 
 def _champs(db: Session, type_: str, body: dict) -> dict:
-    """Champs propres au type (religion, animaux) ; ceux qui ne le concernent pas sont vidés."""
+    """Champs propres au type (religion, animaux, nombre) ; ceux qui ne le concernent pas sont vidés."""
     champs = (cat.batiment(type_) or {}).get("champs") or ()
-    valeurs = {"religion_id": None, "animaux": None}
+    valeurs = {"religion_id": None, "animaux": None, "nombre": None}
     if "religion" in champs:
         religionID = body.get("religion_id")
         if not religionID or not crud.get_religion_by_id(db, religionID):
@@ -514,6 +518,11 @@ def _champs(db: Session, type_: str, body: dict) -> dict:
         if not cat.especes_valides(propres):
             raise HTTPException(status_code=400, detail=f"Un pâturage abrite au moins {cat.ANIMAUX_MIN} animaux d'une même espèce")
         valeurs["animaux"] = json.dumps(propres, ensure_ascii=False)
+    if type_ in cat.COMPTES and body.get("nombre") is not None:
+        nombre = body["nombre"]
+        if not isinstance(nombre, int) or isinstance(nombre, bool) or not 0 <= nombre <= cat.COMPTE_MAX:
+            raise HTTPException(status_code=400, detail=f"Le nombre de {cat.COMPTES[type_]['plusieurs']} va de 0 à {cat.COMPTE_MAX}")
+        valeurs["nombre"] = nombre
     return valeurs
 
 def _commerce_exploitant(db: Session, user, type_: str, commerceID, actuel: int | None = None) -> int | None:
@@ -557,6 +566,8 @@ def description(db: Session, b: models.ScoreBatiments) -> str:
     animaux = lire_animaux(b.animaux)
     if animaux:
         texte += " : " + ", ".join(f"{n} {cat.ESPECES[e]['label'].lower()}" for e, n in animaux.items() if e in cat.ESPECES)
+    if b.nombre is not None and b.type in cat.COMPTES:
+        texte += f" : {b.nombre} {cat.COMPTES[b.type]['plusieurs' if b.nombre > 1 else 'un']}"
     if b.interieur_remparts:
         texte += ", dans les remparts"
     return texte
@@ -711,7 +722,7 @@ def modifier_batiment(db: Session, user, batimentID: int, body: dict) -> dict:
     if "ville_id" in body and body["ville_id"] != batiment.ville_id:
         raise HTTPException(status_code=400, detail="Un bâtiment ne change pas de ville : supprimez-le et déclarez-le dans l'autre")
     avant_texte, avant_nom = description(db, batiment), batiment.nom
-    actuels = {"religion_id": batiment.religion_id, "animaux": lire_animaux(batiment.animaux)}
+    actuels = {"religion_id": batiment.religion_id, "animaux": lire_animaux(batiment.animaux), "nombre": batiment.nombre}
     valeurs = _champs(db, batiment.type, {**actuels, **{k: v for k, v in body.items() if k in actuels}})
     nom = _nom(body["nom"], batiment.type) if "nom" in body else batiment.nom
     avant_commerce = batiment.commerce_id
@@ -722,7 +733,7 @@ def modifier_batiment(db: Session, user, batimentID: int, body: dict) -> dict:
 
     def modifier():
         batiment.nom, batiment.commerce_id = nom, commerceID
-        batiment.religion_id, batiment.animaux = valeurs["religion_id"], valeurs["animaux"]
+        batiment.religion_id, batiment.animaux, batiment.nombre = valeurs["religion_id"], valeurs["animaux"], valeurs["nombre"]
         if "interieur_remparts" in body:
             batiment.interieur_remparts = bool(body["interieur_remparts"]) if body["interieur_remparts"] is not None else None
         batiment.updated_at = dt.datetime.now()
@@ -798,11 +809,19 @@ def retirer_commerce(db: Session, user, batimentID: int) -> dict:
                                f"« {batiment.nom} », à {ville.title}", ville.id)
     return sources_commerce(db, user, commerceID)
 
+def marche_manquant(db: Session, villeID: int, sauf: int | None = None) -> bool:
+    """Une zone commerciale demande un marché dans sa ville (sauf : celui que l'on retire). Marché désactivé par les
+    administrateurs : rien n'est exigé."""
+    B = models.ScoreBatiments
+    return cat.disponible("marche") and not db.exec(select(B.id).where(B.ville_id == villeID, B.type == "marche", B.id != (sauf or 0))).first()
+
 def supprimer_batiment(db: Session, user, batimentID: int) -> dict:
     batiment, ville = _require_batiment(db, user, batimentID)
     if batiment.occupe_par is not None or db.exec(select(models.ScoreOccupations).where(
             models.ScoreOccupations.batiment_id == batiment.id, models.ScoreOccupations.status == "contestee")).first():
         raise HTTPException(status_code=400, detail="Ce bâtiment est occupé (ou sa reprise est contestée) : reprenez-le d'abord en RP")
+    if batiment.type == "marche" and crud.get_cartographies_by_types(db, "commerciale", ville.id, limit=1) and marche_manquant(db, ville.id, sauf=batiment.id):
+        raise HTTPException(status_code=400, detail="C'est le seul marché de la ville, et ses zones commerciales en ont besoin : effacez-les d'abord de la carte")
     texte, nom = description(db, batiment), batiment.nom
 
     def supprimer():
@@ -1341,17 +1360,36 @@ def supprimer_connexion(db: Session, user, connexionID: int, depuis: int | None 
 #endregion
 #region Commerce
 
-STATUTS_CESSION = {"active": "en cours", "terminee": "terminée", "annulee": "annulée"}
+STATUTS_CESSION = {"active": "en cours", "terminee": "terminée", "annulee": "révoquée"}
 
 def _civilisation_courte(db: Session, civilisationID: int | None) -> dict | None:
     civilisation = crud.get_civilisation_by_id(db, civilisationID) if civilisationID else None
     return {"id": civilisation.id, "title": civilisation.title} if civilisation else None
+
+def lire_prix(body: dict) -> int | None:
+    """Prix facultatif, en petits tetras ; 0 ou vide : aucun."""
+    prix = body.get("prix_petits")
+    if not prix:
+        return None
+    if not isinstance(prix, int) or isinstance(prix, bool) or not 1 <= prix <= PRIX_MAX:
+        raise HTTPException(status_code=400, detail="Prix en tetras invalide")
+    return prix
+
+def prix_texte(petits: int) -> str:
+    """12 -> « 1 tetra et 4 petits tetras »."""
+    tetras, reste = divmod(petits, PETITS_PAR_TETRA)
+    morceaux = [f"{tetras} tetra{'s' if tetras > 1 else ''}"] if tetras else []
+    if reste:
+        morceaux.append(f"{reste} petit{'s' if reste > 1 else ''} tetra{'s' if reste > 1 else ''}")
+    return " et ".join(morceaux)
 
 def cession_texte(db: Session, cession: models.ScoreCessions) -> str:
     """« 2 × Pain cédés à Crépuscule jusqu'au 3 mars de l'an 12 »."""
     acheteur = _civilisation_courte(db, cession.acheteur_id)
     pluriel = "s" if cession.nombre > 1 else ""
     texte = f"{cession.nombre} × {label_item(cession.item)} cédé{pluriel} à {acheteur['title'] if acheteur else 'une civilisation disparue'}"
+    if cession.prix_petits:
+        texte += f", pour {prix_texte(cession.prix_petits)},"
     if cession.fin_rp:
         texte += f" jusqu'au {temporalite.date_rp_texte(cession.fin_rp)}"
     if cession.status != "active":
@@ -1381,6 +1419,7 @@ def _cession_infos(db: Session, user, cession: models.ScoreCessions, civilisatio
         "label": label_item(cession.item),
         "etage": etage(cession.item),
         "nombre": cession.nombre,
+        "prix_petits": cession.prix_petits,
         "cedant": _civilisation_courte(db, cession.cedant_id),
         "acheteur": _civilisation_courte(db, cession.acheteur_id),
         "cedant_ville": _ville_courte(db, user, cession.cedant_ville_id, villes),
@@ -1392,6 +1431,8 @@ def _cession_infos(db: Session, user, cession: models.ScoreCessions, civilisatio
         "fin_rp_texte": temporalite.date_rp_texte(cession.fin_rp),
         "fin_at": cession.fin_at,
         "status": cession.status,
+        "revoque_par": cession.revoque_par,
+        "motif": cession.motif,
     }
 
 def _villes_partenaires(db: Session, user, etat: Etat, villes: dict, civilisationID: int, autre: int) -> list[dict]:
@@ -1405,6 +1446,28 @@ def _villes_partenaires(db: Session, user, etat: Etat, villes: dict, civilisatio
     toutes = [v.id for v in villes.values() if v.civilisation_id == autre]
     ordre = list(dict.fromkeys(bouts + sorted(toutes, key=lambda v: villes[v].title.lower())))
     return [{"id": v, "title": villes[v].title, "reliee": v in bouts} for v in ordre if _ville_visible(db, user, villes[v])]
+
+def _propositions_commerciales(db: Session, user, civilisationID: int, villes: dict) -> list[dict]:
+    """Routes avec caravanier et liaisons maritimes proposées à une autre civilisation, ou par elle, sans réponse."""
+    C = models.ScoreConnexions
+    siennes = [v.id for v in villes.values() if v.civilisation_id == civilisationID]
+    lignes = db.exec(select(C).where(C.status == "proposee", col(C.ville_a).in_(siennes) | col(C.ville_b).in_(siennes)).order_by(C.id)).all()
+    propositions = []
+    for c in lignes:
+        a, b = crud.get_ville_by_id(db, c.ville_a), crud.get_ville_by_id(db, c.ville_b)
+        if not a or not b or a.civilisation_id == b.civilisation_id or not (c.type == "maritime" or c.caravanier):
+            continue
+        recue = b.civilisation_id == civilisationID
+        ville, autre = (b, a) if recue else (a, b)
+        visible = _ville_visible(db, user, autre)
+        propositions.append({
+            "id": c.id, "type": c.type, "label": (cat.CONNEXIONS.get(c.type) or {}).get("label", c.type), "nom": c.nom, "longueur": c.longueur,
+            "ville": {"id": ville.id, "title": ville.title},
+            "autre": {**_ville_courte(db, user, autre.id, {}), "civilisation": _civilisation_courte(db, autre.civilisation_id) if visible else None},
+            "recue": recue,
+            "peut_agir": peut_modifier(db, user, civilisationID),  # répondre si elle est reçue, la retirer sinon
+        })
+    return propositions
 
 def commerce_civilisation(db: Session, user, civilisationID: int) -> dict:
     """Section « Commerce » de la fiche d'une civilisation (membres, dirigeants, modérateurs RP) : civilisations
@@ -1450,6 +1513,9 @@ def commerce_civilisation(db: Session, user, civilisationID: int) -> dict:
         "date_rp_du_jour": temporalite.date_rp_du_jour().isoformat(),
         "partenaires": sorted(partenaires.values(), key=lambda p: p["title"].lower()),
         "offres": offres,
+        # Villes d'où peut partir une route commerciale, et propositions sans réponse
+        "villes": sorted(({"id": v.id, "title": v.title} for v in villes.values() if v.civilisation_id == civilisationID), key=lambda v: v["title"].lower()),
+        "propositions": _propositions_commerciales(db, user, civilisationID, villes),
         "donnees": [c for c in en_cours if c["sens"] == "donnee"],
         "recues": [c for c in en_cours if c["sens"] == "recue"],
         "closes": [_cession_infos(db, user, c, civilisationID, resultat, villes) for c in closes],
@@ -1473,7 +1539,8 @@ def _date_fin(valeur) -> tuple[dt.date, dt.datetime]:
 
 def creer_cession(db: Session, user, body: dict) -> dict:
     """{ ville_id (réseau d'où partent les items), acheteur_id, acheteur_ville_id (réseau où ils arrivent ; par défaut
-    une ville au bout d'une liaison commerciale), item, nombre, fin_rp }."""
+    une ville au bout d'une liaison commerciale), item, nombre, fin_rp, prix_petits (facultatif : le
+    site garde la trace du prix, le paiement se fait en jeu) }."""
     cloturer_echues(db)
     ville = crud.get_ville_by_id(db, body.get("ville_id") or 0)
     if not ville or not ville.civilisation_id:
@@ -1490,6 +1557,7 @@ def creer_cession(db: Session, user, body: dict) -> dict:
         raise HTTPException(status_code=400, detail=f"{label_item(item)} n'est pas disponible pour le moment")
     nombre = _entier(body, "nombre", 1, CESSION_MAX, "Nombre d'items invalide")
     fin_rp, fin_at = _date_fin(body.get("fin_rp"))
+    prix = lire_prix(body)
     etat, villes, _ = charger(db, cedantID, (acheteur.id,))
     resultat = calculer(etat)
     if (cedantID, acheteur.id) not in resultat["commerce"]:
@@ -1508,7 +1576,7 @@ def creer_cession(db: Session, user, body: dict) -> dict:
     arrivee = villes.get(acheteur_villeID)
     if not arrivee or arrivee.civilisation_id != acheteur.id:
         raise HTTPException(status_code=400, detail=f"Choisissez une ville de {acheteur.title} où arrivent les items")
-    cession = models.ScoreCessions(cedant_id=cedantID, acheteur_id=acheteur.id, item=item, nombre=nombre,
+    cession = models.ScoreCessions(cedant_id=cedantID, acheteur_id=acheteur.id, item=item, nombre=nombre, prix_petits=prix,
                                    cedant_ville_id=ville.id, acheteur_ville_id=arrivee.id,
                                    fin_rp=fin_rp, fin_at=fin_at, status="active", created_by=user.id)
 
@@ -1523,7 +1591,7 @@ def creer_cession(db: Session, user, body: dict) -> dict:
     _noter(db, user, ville.id, [_champ(f"cession-{cession.id}", "Cession", None, texte)])
     cedant = crud.get_civilisation_by_id(db, cedantID)
     _notifier_commerce(db, user, acheteur.id, f"{cedant.title if cedant else 'Une civilisation'} vous cède {nombre} × {label_item(item)}",
-                       f"{texte}. Les items arrivent dans l'inventaire de {arrivee.title} : vos bâtiments peuvent s'en servir.")
+                       f"{texte}. Les items arrivent dans l'inventaire de {arrivee.title} : vos bâtiments peuvent s'en servir.{' Le prix se paie en jeu.' if prix else ''}")
     if body.get("annonce_id"):
         from .. import annonces_commerce  # import local : les annonces importent ce module
         annonces_commerce.conclure(db, body["annonce_id"], cedantID, acheteur.id, item)
@@ -1535,29 +1603,47 @@ def _require_cession(db: Session, cessionID: int) -> models.ScoreCessions:
         raise HTTPException(status_code=404, detail="La cession n'existe pas")
     return cession
 
-def annuler_cession(db: Session, user, cessionID: int, depuis: int | None = None) -> dict:
-    """L'acheteur renonce à une cession (ou un modérateur RP l'annule) : les items reviennent dans l'inventaire du
-    cédant ; ce que l'acheteur en faisait passe en manque. Le cédant, lui, attend la fin qu'il a fixée."""
+def _cote_cession(db: Session, user, cession: models.ScoreCessions, depuis: int | None) -> str:
+    """Au nom de qui l'on révoque : la civilisation que l'on dirige (`depuis` d'abord, pour qui dirige les deux), sinon
+    la modération."""
+    cotes = [(cession.acheteur_id, "acheteur"), (cession.cedant_id, "cedant")]
+    for civilisationID, cote in sorted(cotes, key=lambda c: c[0] != depuis):
+        if user.id in crud_notifications.gestionnaires(db, "civilisation", civilisationID):
+            return cote
+    if is_moderateur(user):
+        return "moderation"
+    raise HTTPException(status_code=403, detail="Seuls les dirigeants des deux civilisations et les modérateurs RP révoquent cette cession")
+
+def revoquer_cession(db: Session, user, cessionID: int, motif: str | None, depuis: int | None = None) -> dict:
+    """L'une des deux civilisations met fin à une cession avant son terme, en disant pourquoi : les items reviennent dans
+    l'inventaire du cédant ; ce que l'acheteur en faisait passe en manque. L'autre civilisation reçoit le motif."""
     cession = _require_cession(db, cessionID)
+    cote = _cote_cession(db, user, cession, depuis)
     if cession.status != "active":
         raise HTTPException(status_code=400, detail="Cette cession est déjà terminée")
-    if not (is_moderateur(user) or peut_modifier(db, user, cession.acheteur_id)):
-        if peut_modifier(db, user, cession.cedant_id):
-            raise HTTPException(status_code=403, detail="Une cession court jusqu'à la date fixée : seule la civilisation qui la reçoit peut y renoncer")
-        raise HTTPException(status_code=403, detail="Seuls les dirigeants de la civilisation acheteuse et les modérateurs RP annulent cette cession")
+    motif = (motif or "").strip()
+    if not motif:
+        raise HTTPException(status_code=400, detail="Expliquez pourquoi vous révoquez cette cession")
+    if len(motif) > MOTIF_CESSION_MAX:
+        raise HTTPException(status_code=400, detail=f"L'explication ne doit pas dépasser {MOTIF_CESSION_MAX} caractères")
     texte = cession_texte(db, cession)
 
-    def annuler():
-        cession.status = "annulee"
+    def revoquer():
+        cession.status, cession.revoque_par, cession.motif = "annulee", cote, motif
         db.add(cession)
 
-    _appliquer(db, cession.acheteur_id, annuler, avec=(cession.cedant_id,), cessions=False)
+    _appliquer(db, cession.acheteur_id, revoquer, avec=(cession.cedant_id,), cessions=False)
+    # L'historique de la ville est public : il ne donne pas le motif
     _noter(db, user, cession.cedant_ville_id, [_champ(f"cession-{cession.id}", "Cession", texte, cession_texte(db, cession))])
-    acheteur = crud.get_civilisation_by_id(db, cession.acheteur_id)
-    _notifier_commerce(db, user, cession.cedant_id, f"{acheteur.title if acheteur else 'Une civilisation'} renonce à une cession", texte)
-    if is_moderateur(user) and not peut_modifier(db, user, cession.acheteur_id):
-        _notifier_commerce(db, user, cession.acheteur_id, "Cession annulée par la modération", texte)
-    retour = depuis if depuis in (cession.cedant_id, cession.acheteur_id) else cession.acheteur_id
+    detail = f"{texte}. Motif : {motif}"
+    if cote == "moderation":
+        for civilisationID in (cession.cedant_id, cession.acheteur_id):
+            _notifier_commerce(db, user, civilisationID, "Cession révoquée par la modération", detail)
+    else:
+        auteurID, autreID = (cession.cedant_id, cession.acheteur_id) if cote == "cedant" else (cession.acheteur_id, cession.cedant_id)
+        auteur = crud.get_civilisation_by_id(db, auteurID)
+        _notifier_commerce(db, user, autreID, f"{auteur.title if auteur else 'Une civilisation'} révoque une cession", detail)
+    retour = depuis if depuis in (cession.cedant_id, cession.acheteur_id) else cession.cedant_id if cote == "cedant" else cession.acheteur_id
     return commerce_civilisation(db, user, retour)
 
 def cloturer_echues(db: Session, notifier: bool = True) -> int:
@@ -1614,7 +1700,7 @@ def scores_villes(db: Session, civilisationID: int | None) -> dict:
     return calculer(charger(db, civilisationID)[0])["villes"]
 
 def armee_ville(db: Session, ville: models.Villes) -> tuple[int, int]:
-    """(habitants, soldats autorisés) d'une ville : ses UC et ses UM retenues sous le plafond de 75 %."""
+    """(habitants, soldats autorisés) d'une ville : ses UC et ses UM retenues sous le plafond (100 % des UC totales)."""
     score = scores_villes(db, ville.civilisation_id).get(ville.id) or {}
     return habitants(score), soldats(score)
 

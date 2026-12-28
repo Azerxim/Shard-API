@@ -42,7 +42,7 @@ EMPLACEMENTS_PAR_BATIMENT = 2       # items reçus par un bâtiment civil, milit
 COUT_CIVIL = 1                      # UC (habitants) prises à la ville par chaque source et chaque atelier
 ITEMS_PAR_PRODUCTEUR_SANS_SOURCE = 1
 ANIMAUX_MIN = 4                     # une espèce d'un pâturage compte à partir de 4 animaux
-PLAFOND_SOLDATS = 0.75              # UM au plus 75 % des UC (villes reliées additionnées)
+PLAFOND_SOLDATS = 1.0               # UM au plus 100 % des UC totales, travailleurs compris (villes reliées additionnées)
 LIAISONS_PAR_PHARE = 2              # liaisons maritimes en plus pour un port qui a son phare
 LONGUEUR_MAX = 100000               # blocs, garde-fou de saisie
 ALERTE_JOURS_RP = 3                 # connexion coupée ou occupée : ce qui passait par elle compte encore, en alerte
@@ -225,7 +225,7 @@ BATIMENTS = {
         "fromage": {"lait": 2}}},
 
     # --- Spéciaux : économie ---
-    "marche": {"label": "Marché", "categorie": "special", "effet": "Bâtiment RP, sans effet sur le score."},
+    "marche": {"label": "Marché", "categorie": "special", "effet": "Nécessaire pour tracer une zone commerciale. Sans effet sur le score."},
     "entrepot": {"label": "Entrepôt, grenier", "categorie": "special",
                  "effet": f"Connexion coupée : ce qui passait par elle reste en alerte {ALERTE_ENTREPOT_JOURS_RP} jours RP au lieu de {ALERTE_JOURS_RP}, dans la ville qui le reçoit."},
     "hotel_monnaies": {"label": "Banque, hôtel des monnaies", "categorie": "special", "effet": "Nécessaire pour frapper sa propre monnaie."},
@@ -258,6 +258,13 @@ BATIMENTS = {
     "port": {"label": "Port", "categorie": "connexion",
              "effet": "Permet le commerce maritime et la connexion avec un autre port."},
 }
+
+# Ce que l'on compte dans certains bâtiments, au choix du joueur et sans effet sur le score (ScoreBatiments.nombre)
+COMPTES = {
+    "port": {"label": "Bateaux au port", "un": "bateau", "plusieurs": "bateaux"},
+    "marche": {"label": "Commerces du marché", "un": "commerce", "plusieurs": "commerces"},
+}
+COMPTE_MAX = 999                    # garde-fou de saisie
 
 # Valeurs du code, avant les réglages des administrateurs
 BATIMENTS_BASE = dict(BATIMENTS)
@@ -587,6 +594,7 @@ def catalogue_public(declares=(), utilises=()) -> dict:
             "champs": list(info.get("champs") or ()),
             "effet": info.get("effet"),
             "propose": bool(info.get("propose")),
+            "compte": COMPTES.get(cle),
             "places": (info.get("places") or PLACES_PAR_SOURCE) if categorie == "source" else None,
             "production_max": production_max(cle) or None,
             "emplacements": emplacements(cle) if categorie in ("civil", "militaire", "religieux") else None,

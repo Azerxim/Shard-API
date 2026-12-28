@@ -520,7 +520,7 @@ class GroupesTest(unittest.TestCase):
         m.bat(1, "forteresse")
         r = m.calcul()
         self.assertEqual(r["villes"][1]["UM"], 3)
-        self.assertEqual(r["villes"][1]["UM_retenues"], 0.8)
+        self.assertEqual(r["villes"][1]["UM_retenues"], 1)
 
     def test_pas_de_soldats_sans_habitants(self):
         # Une mine sans logement : aucun habitant (jamais en dessous de zéro), aucun soldat retenu
@@ -529,6 +529,7 @@ class GroupesTest(unittest.TestCase):
         m.bat(1, "caserne")
         r = m.calcul()
         self.assertEqual((r["villes"][1]["UC"], r["villes"][1]["UM_retenues"]), (0, 0))
+        self.assertEqual(r["villes"][1]["UC_total"], 0)   # la mine emploie quelqu'un, mais personne n'habite ici
         self.assertEqual(r["groupes"][0]["plafond_UM"], 0)
         self.assertEqual(r["civilisations"][10]["UC"], 0)
 
@@ -542,6 +543,24 @@ class GroupesTest(unittest.TestCase):
         self.assertEqual((r["villes"][1]["UC"], r["villes"][2]["UC"]), (0, 3))
         self.assertEqual(r["groupes"][0]["total"]["UC"], 3)
         self.assertEqual(r["civilisations"][1]["UC"], 3)
+        self.assertEqual(r["civilisations"][1]["UC_total"], 3)
+
+    def test_habitants_libres_et_en_tout(self):
+        m = Monde({1: 1})
+        for type_ in ("immeuble", "immeuble", "mine", "forge"):
+            m.bat(1, type_)
+        r = m.calcul()
+        for score in (r["villes"][1], r["civilisations"][1]):
+            self.assertEqual((score["UC"], score["UC_total"]), (4, 6))
+
+    def test_plafond_sur_les_habitants_en_tout(self):
+        # Le plafond des soldats compte les travailleurs : 6 habitants, pas les 4 libres
+        m = Monde({1: 1})
+        for type_ in ("immeuble", "immeuble", "mine", "forge", "forteresse", "forteresse", "forteresse"):
+            m.bat(1, type_)
+        r = m.calcul()
+        self.assertEqual((r["groupes"][0]["total"]["UC"], r["groupes"][0]["total"]["UC_total"]), (4, 6))
+        self.assertEqual((r["groupes"][0]["plafond_UM"], r["villes"][1]["UM"], r["villes"][1]["UM_retenues"]), (6, 9, 6))
 
     def test_points_partages(self):
         m = Monde({1: 10, 2: 10})

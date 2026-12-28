@@ -62,6 +62,8 @@ def adresses(db: Session) -> list[tuple]:
     for support, model in (("livre", models.Livres), ("journal", models.Journaux)):
         ecrits = db.exec(select(model).order_by(model.id)).all()
         plan += [(f"/bibliotheque/{support}/{e.id}", None) for e in ecrits if lecteur.peut_lire(support, e)]
+    recueils = select(models.Recueils).where(models.Recueils.is_public == True).order_by(models.Recueils.id)  # noqa: E712
+    plan += [(f"/bibliotheque/recueil/{r.id}", r.updated_at) for r in db.exec(recueils).all()]
     return plan[:MAX_ADRESSES]
 
 

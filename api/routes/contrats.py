@@ -26,6 +26,8 @@ class ContratBody(BaseModel):
     ville_id: int | None = None
     fin_rp: str | None = None
     personnage_id: int | None = None
+    annonce_id: int | None = None       # création : réponse à cette petite annonce
+    auteur_execute: bool = False        # création, sans annonce : l'auteur livre, celui qui accepte paie
 
 class ContratAction(BaseModel):
     motif: str | None = None
@@ -45,5 +47,5 @@ def update_contrat(ContratID: int, body: ContratBody, current_user: CurrentUser,
 
 @router.post("/{ContratID}/{Action}")
 def action_contrat(ContratID: int, Action: str, body: ContratAction, current_user: CurrentUser, db: Session = Depends(get_db)):
-    # accepter, terminer, abandonner (preneur) ; confirmer, renvoyer, annuler (auteur)
+    # accepter, refuser (réponse à une annonce), terminer, abandonner, confirmer, renvoyer, annuler
     return _json(crud_contrats.agir(db, current_user, ContratID, Action, body.model_dump()))

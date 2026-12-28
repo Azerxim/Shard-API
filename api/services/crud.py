@@ -15,7 +15,7 @@ from ..integrations import discord_handler
 
 from ..core import utils
 from ..db import models, schemas
-from . import crud_nettoyage, crud_historique, salons_journaux, categories_livres, messages_journaux, coauteurs, acces_ecrits
+from . import crud_nettoyage, crud_historique, salons_journaux, categories_livres, messages_journaux, coauteurs, acces_ecrits, frontieres
 from ..db.database import get_db
 from topazdevsdk import colors
 
@@ -575,8 +575,9 @@ def delete_journal(db: Session, user: schemas.Users, v_journalid: int, supprimer
         # Supprimer le journal de la base de données
         crud_nettoyage.supprimer_liens_journal(db, v_journalid)
         coauteurs.supprimer_de_ecrit(db, "journal", v_journalid)
-        from . import citations_chroniques
+        from . import citations_chroniques, recueils
         citations_chroniques.supprimer_de_ecrit(db, "journal", v_journalid)
+        recueils.supprimer_de_ecrit(db, "journal", v_journalid)
         db.delete(journal)
         db.commit()
         return {"fonction": "delete_journal", "resultat": "Journal supprimé", "salon": salon}
@@ -718,8 +719,9 @@ def delete_livre(db: Session, user: schemas.Users, livreID: int):
             db.delete(contenu)
         crud_nettoyage.supprimer_liens_livres(db, "livre", livre.id)
         coauteurs.supprimer_de_ecrit(db, "livre", livre.id)
-        from . import citations_chroniques
+        from . import citations_chroniques, recueils
         citations_chroniques.supprimer_de_ecrit(db, "livre", livre.id)
+        recueils.supprimer_de_ecrit(db, "livre", livre.id)
         db.delete(livre)
         db.commit()
         return {"fonction": "delete_livre", "resultat": "Livre supprimé"}
@@ -1493,6 +1495,7 @@ def update_ville(db: Session, user: schemas.Users, villeID: int, v_ville: schema
             # La ville emporte ses bâtiments : le score des deux civilisations change (groupes, plafond des soldats)
             from .score_rp import service as score_rp
             score_rp.detacher_ville_du_commerce(db, db_ville.id)  # ses cessions et ses achats ne la suivent pas
+            frontieres.noter_transfert(db, db_ville.id, ancienne_civilisation, db_ville.civilisation_id)
             crud_nettoyage.lever_occupations_ville(db, db_ville.id)  # ni les occupations de la guerre d'avant
             db.commit()
             score_rp.synchroniser(db, ancienne_civilisation)
@@ -2458,6 +2461,12 @@ def check_cartographie_authorisation(db: Session, user: schemas.Users, type: str
     if not any(member.user_id == user.id and member.role in ("Fondateur", "Admin") for member in db_members):
         raise HTTPException(status_code=403, detail="Accès refusé")
 
+def check_zone_commerciale(db: Session, type: str, type_id: int):
+    # Une zone commerciale a besoin d'un marché dans sa ville ; celles tracées avant cette règle restent modifiables
+    from .score_rp import service as score_rp  # import local : score_rp importe crud
+    if type == "commerciale" and score_rp.marche_manquant(db, type_id):
+        raise HTTPException(status_code=400, detail="Une zone commerciale a besoin d'un marché : déclarez-en un dans les bâtiments de la ville")
+
 def check_cartographie_coordinates(coordinates: str):
     try:
         json.loads(coordinates)
@@ -2478,6 +2487,7 @@ def check_cartographie_text_size(text_size: int | None, text_zoom: int | None = 
 
 def create_cartographie(db: Session, user: schemas.Users, v_cartographie: schemas.CartographieCreate):
     check_cartographie_authorisation(db, user, v_cartographie.type, v_cartographie.type_id)
+    check_zone_commerciale(db, v_cartographie.type, v_cartographie.type_id)
     check_cartographie_coordinates(v_cartographie.coordinates)
     check_cartographie_text_size(v_cartographie.text_size, v_cartographie.text_zoom)
     if not get_dimension_by_id(db, v_cartographie.dimension_id):
@@ -2503,6 +2513,7 @@ def create_cartographie(db: Session, user: schemas.Users, v_cartographie: schema
     db.commit()
     db.refresh(db_cartographie)
     crud_historique.noter_trace(db, user, db_cartographie.type, db_cartographie.type_id, db_cartographie.id, None, db_cartographie)
+    frontieres.noter(db, None, db_cartographie)
     return db_cartographie
 
 def delete_cartographie(db: Session, user: schemas.Users, cartographieID: int):
@@ -2523,6 +2534,7 @@ def delete_cartographie(db: Session, user: schemas.Users, cartographieID: int):
     db.delete(db_cartographie)
     db.commit()
     crud_historique.noter_trace(db, user, avant.type, avant.type_id, avant.id, avant, None)
+    frontieres.noter(db, avant, None)
     return True
 
 def delete_cartographies_by_types(db: Session, type: str, id: int):
@@ -2531,6 +2543,7 @@ def delete_cartographies_by_types(db: Session, type: str, id: int):
         if type == "guerre":
             crud_nettoyage.liberer_zone(db, db_cartographie.id)
         db.delete(db_cartographie)
+    frontieres.oublier(db, type, id)
 
 def update_cartographie(db: Session, user: schemas.Users, cartographieID: int, v_cartographie: schemas.CartographieUpdate):
     db_cartographie = get_cartographie_by_id(db, cartographieID)
@@ -2543,6 +2556,7 @@ def update_cartographie(db: Session, user: schemas.Users, cartographieID: int, v
     new_type_id = v_cartographie.type_id if v_cartographie.type_id is not None else db_cartographie.type_id
     if (new_type, new_type_id) != (db_cartographie.type, db_cartographie.type_id):
         check_cartographie_authorisation(db, user, new_type, new_type_id)
+        check_zone_commerciale(db, new_type, new_type_id)
     if v_cartographie.coordinates is not None:
         check_cartographie_coordinates(v_cartographie.coordinates)
     check_cartographie_text_size(v_cartographie.text_size, v_cartographie.text_zoom)
@@ -2565,5 +2579,6 @@ def update_cartographie(db: Session, user: schemas.Users, cartographieID: int, v
         crud_historique.noter_trace(db, user, db_cartographie.type, db_cartographie.type_id, db_cartographie.id, None, db_cartographie)
     else:
         crud_historique.noter_trace(db, user, db_cartographie.type, db_cartographie.type_id, db_cartographie.id, avant, db_cartographie)
+    frontieres.noter(db, avant, db_cartographie)
     return db_cartographie
 #endregion

@@ -16,13 +16,14 @@ Ce module ne dépend que des modèles (crud, crud_conflits et crud_personnages p
   gouvernement avec leur civilisation ou leur ville. Un personnage supprimé libère ses postes, et ses candidatures
   gardent son nom ; une religion supprimée efface la foi de ses fidèles.
 - Journal : messages signés par des personnages, liens du journal (table journauxliens, voir crud_livres), co-auteurs.
+- Livre, journal : retirés des recueils (recueils.py) ; un compte supprimé emporte ses recueils privés.
 - Livre : ses chapitres et ses co-auteurs (supprimés avec lui par crud ; rattrapés ici au démarrage).
 - Livre, civilisation, religion, commerce, alliance, guerre, personnage : liens des livres (table livresliens, voir crud_livres),
   et des journaux pour ces entités (table journauxliens).
 - Utilisateur : adhésions, comptes liés, sessions, personnages ; refusé tant qu'il est fondateur. Ses modifications
   restent dans l'historique des fiches, sous le nom qu'il avait.
 - Civilisation, ville, quartier, religion, commerce, alliance, personnage : historique des modifications (crud_historique).
-- Abonnements : disparaissent avec la fiche suivie ou le joueur ; petites annonces et relevés avec la civilisation, ventes
+- Abonnements : disparaissent avec la fiche suivie ou le joueur ; petites annonces et relevés avec la civilisation (les contrats qui y répondaient sont clos ou gardés sans elle), ventes
   avec le commerce. Contrats : gardés sans la ville, le personnage ou le joueur disparus.
 - Score RP : une ville emporte ses bâtiments (avec leurs alimentations, items donnés et cessions) et ses connexions ;
   une religion supprimée laisse ses bâtiments religieux sans religion (ils ne comptent plus jusqu'au choix d'une
@@ -65,6 +66,9 @@ def supprimer_liens_journal(db: Session, journalID: int):
         db.delete(link)
     for lien in _all(db, models.JournauxLiens, models.JournauxLiens.journal_id == journalID):
         db.delete(lien)
+    supprimer_abonnements(db, "journal", journalID)
+    for repere in _all(db, models.JournauxSuivis, models.JournauxSuivis.journal_id == journalID):
+        db.delete(repere)
 
 def supprimer_personnages_utilisateur(db: Session, userID: int):
     for personnage in _all(db, models.Personnages, models.Personnages.user_id == userID):
@@ -148,6 +152,11 @@ def supprimer_annonces_civilisation(db: Session, civilisationID: int):
     for annonce in _all(db, A, A.civilisation_id == civilisationID):
         for reponse in _all(db, R, R.annonce_id == annonce.id):
             db.delete(reponse)
+        for contrat in _all(db, models.Contrats, models.Contrats.annonce_id == annonce.id):
+            if contrat.status == "ouvert":
+                contrat.status, contrat.note, contrat.clos_at = "annule", "La civilisation de l'annonce a disparu", dt.datetime.now()
+            contrat.annonce_id = None
+            db.add(contrat)
         db.flush()
         db.delete(annonce)
 
@@ -530,13 +539,21 @@ def detacher_utilisateur(db: Session, user: models.Users):
     for contrat in _all(db, C, (C.auteur_id == user.id) | (C.preneur_id == user.id), C.status.in_(("ouvert", "en_cours", "a_confirmer"))):
         if contrat.auteur_id == user.id:
             contrat.status, contrat.note, contrat.clos_at = "annule", "Le compte de l'auteur a été supprimé", dt.datetime.now()
+        elif contrat.annonce_id:
+            # Réponse à une annonce, conclue depuis : personne ne peut le reprendre
+            contrat.status, contrat.note, contrat.clos_at = "annule", "Le compte de l'autre joueur a été supprimé", dt.datetime.now()
         else:
             contrat.status, contrat.pris_at = "ouvert", None
         db.add(contrat)
+    # Réponses aux petites annonces données en son nom ; celles d'une civilisation restent
+    for reponse in _all(db, models.AnnoncesReponses, models.AnnoncesReponses.created_by == user.id, models.AnnoncesReponses.civilisation_id.is_(None)):
+        db.delete(reponse)
     # Ses places de co-auteur (livres, journaux)
     for coauteur in _all(db, models.EcritsCoauteurs, models.EcritsCoauteurs.user_id == user.id):
         db.delete(coauteur)
     supprimer_personnages_utilisateur(db, user.id)
+    from . import recueils
+    recueils.detacher_utilisateur(db, user.id)
 
     # Écrits et archives conservés, sans auteur
     for model, attribute in (

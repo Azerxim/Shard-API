@@ -29,7 +29,7 @@ FAMILLES = {
     "echanges": {"label": "Commerce et contrats", "aide": "Cessions, petites annonces, contrats, sources confiées", "types": ("commerce", "annonce", "contrat")},
     "diplomatie": {"label": "Invitations et secrets", "aide": "Alliances, liens de parenté, pactes, révélations, co-auteurs", "types": ("invitation", "lien", "lecture", "revelation", "coauteur")},
     "moderation": {"label": "Modération et décisions", "aide": "Décisions rendues sur vos demandes ; dossiers à traiter pour les modérateurs", "types": ("decision", "moderation")},
-    "suivis": {"label": "Fiches suivies", "aide": "Ce qui arrive aux fiches que vous suivez", "types": ("suivi",)},
+    "suivis": {"label": "Fiches suivies", "aide": "Ce qui arrive aux fiches, journaux et recueils que vous suivez", "types": ("suivi",)},
     "autres": {"label": "Événements et reste", "aide": "Événements annulés, personnages, tout le reste", "types": ()},
 }
 CANAUX = ("site", "discord", "telephone")

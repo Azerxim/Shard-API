@@ -12,11 +12,12 @@ from .db.database import get_db, create_db_and_tables, check_database_tables, mi
 from .core import utils
 from .core.compression import CompressionMiddleware
 from topazdevsdk import colors
-from .services import crud, crud_nettoyage, crud_personnages, releves
+from .services import crud, crud_nettoyage, crud_personnages, releves, suivi_journaux
 from .services.score_rp import service as score_rp_service
 from .routes.pages import router as pages_router, templates, page_context
 from .routes.users import router as users_router
 from .routes.bibliotheque import router as bibliotheque_router
+from .routes.recueils import router as recueils_router
 from .routes.civilisations import router as civilisations_router
 from .routes.cartographie import router as cartographie_router
 from .routes.religions import router as religions_router
@@ -100,14 +101,16 @@ async def lifespan(app_: FastAPI):
     print(f"{colors.BColors.GREEN}INFO{colors.BColors.END}:     API accessible via: {colors.BColors.LIGHTBLUE}http://{utils.API_IP}:{utils.API_PORT}{colors.BColors.END} (Press CTRL+C to quit)")
     print(f"{colors.BColors.GREEN}INFO{colors.BColors.END}:     -------------------")
 
-    # Relevé quotidien des civilisations (services/releves.py), en tâche de fond
+    # En tâche de fond : relevé quotidien des civilisations (services/releves.py) et nouveaux messages des journaux
+    # suivis (services/suivi_journaux.py)
     db.close()
-    tache_releves = asyncio.create_task(releves.boucle())
+    taches = [asyncio.create_task(releves.boucle()), asyncio.create_task(suivi_journaux.boucle())]
 
     # Fonctionnement de l'application
     yield
 
-    tache_releves.cancel()
+    for tache in taches:
+        tache.cancel()
     
     # Arrêt de l'application
     print(f"{colors.BColors.GREEN}INFO{colors.BColors.END}:     -------------------")
@@ -145,6 +148,8 @@ app.include_router(pages_router)
 app.include_router(users_router)
 
 app.include_router(bibliotheque_router)
+
+app.include_router(recueils_router)
 
 app.include_router(civilisations_router)
 

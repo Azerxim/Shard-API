@@ -168,6 +168,13 @@ class TestAnnonces(Base):
     def publier(self, nom="chef", civ=None, **champs):
         return self.en(nom).post("/api/annonces/create", json={"civilisation_id": civ or self.ids["civ"], "sens": "cherche", "item": "ble", "nombre": 4, **champs})
 
+    def test_prix_de_depart(self):
+        self.assertEqual(self.publier(item=self.item(), prix_petits=-1).status_code, 400)
+        annonce = self.ok(self.publier(item=self.item(), prix_petits=12))
+        self.assertEqual(annonce["prix_petits"], 12)
+        corps = {"sens": "cherche", "item": annonce["item"], "nombre": 4, "prix_petits": 0}
+        self.assertIsNone(self.ok(self.en("chef").put(f"/api/annonces/{annonce['id']}", json=corps))["prix_petits"])
+
     def item(self):
         from api.services.score_rp import catalogue
         return next(iter(catalogue.ITEMS_BRUTS))
@@ -193,6 +200,61 @@ class TestAnnonces(Base):
         self.assertEqual(self.en("inconnu").delete(url).status_code, 403)
         self.ok(self.en("modo").delete(url))
         self.assertEqual(self.ok(self.client.get("/api/annonces/list")), [])
+
+    def test_repondre_en_son_nom(self):
+        annonce = self.ok(self.publier(item=self.item()))
+        url = f"/api/annonces/{annonce['id']}"
+        self.assertEqual(self.en("membre").post(f"{url}/repondre", json={}).status_code, 400)               # sans message
+        self.assertEqual(self.en("chef").post(f"{url}/repondre", json={"message": "Moi"}).status_code, 400)  # sa propre annonce
+        self.assertEqual(self.en("membre").post(f"{url}/repondre", json={"message": "x" * 301}).status_code, 400)
+        self.assertFalse(self.ok(self.en("membre").post(f"{url}/repondre", json={"message": "J'en ai deux"}))["liaison"])
+        self.ok(self.client.post(f"{url}/repondre", json={"message": "J'en ai trois"}))                     # remplace
+        vues = {nom: self.ok(self.en(nom).get("/api/annonces/list"))[0] for nom in (None, "chef", "membre", "inconnu")}
+        self.assertEqual({nom: [r["message"] for r in a["reponses"]] for nom, a in vues.items()},
+                         {None: [], "chef": ["J'en ai trois"], "membre": ["J'en ai trois"], "inconnu": []})
+        self.assertEqual([vues[nom]["peut_repondre_soi"] for nom in (None, "chef", "membre")], [True, False, True])
+        reponse = vues["chef"]["reponses"][0]
+        self.assertEqual((reponse["civilisation"], reponse["joueur"]["id"], reponse["peut_ceder"]), (None, self.ids["user_membre"], False))
+        self.assertEqual(self.en("inconnu").delete(f"{url}/reponses/{reponse['id']}").status_code, 403)
+        self.assertEqual(self.ok(self.en("membre").delete(f"{url}/reponses/{reponse['id']}"))["reponses"], [])
+        self.ok(self.client.post(f"{url}/repondre", json={"message": "Finalement si"}))
+        with Session(self.engine) as db:
+            crud.delete_user(db, self.ids["user_membre"])
+            self.assertEqual(db.exec(select(models.AnnoncesReponses)).all(), [])
+
+    def test_repondre_avec_sa_deuxieme_civilisation(self):
+        with Session(self.engine) as db:
+            db.add(models.CivilisationMembers(user_id=self.ids["user_chef"], civilisation_id=self.ids["autre"], role="Admin"))
+            db.commit()
+        annonce = self.ok(self.publier(item=self.item()))
+        url = f"/api/annonces/{annonce['id']}/repondre"
+        self.assertEqual(self.client.post(url, json={"civilisation_id": self.ids["civ"]}).status_code, 400)
+        self.assertEqual(self.client.post(url, json={"message": "Moi"}).status_code, 400)
+        reponse, = self.ok(self.client.post(url, json={"civilisation_id": self.ids["autre"]}))["annonce"]["reponses"]
+        self.assertEqual((reponse["civilisation"]["id"], reponse["sienne"], reponse["peut_ceder"]), (self.ids["autre"], True, True))
+        self.assertEqual(self.notifs("chef"), [])   # on ne se prévient pas soi-même
+
+    def test_modifier(self):
+        from api.services.score_rp import catalogue
+        item, autre_item = list(catalogue.ITEMS_BRUTS)[:2]
+        annonce = self.ok(self.publier(item=item))
+        url = f"/api/annonces/{annonce['id']}"
+        corps = {"sens": "offre", "item": autre_item, "nombre": 7, "message": "Pressé"}
+        self.assertEqual(self.en("membre").put(url, json=corps).status_code, 403)
+        self.assertEqual(self.en("chef").put(url, json={**corps, "nombre": 0}).status_code, 400)
+        modifiee = self.ok(self.client.put(url, json=corps))
+        self.assertEqual([modifiee[c] for c in corps], list(corps.values()))
+        self.assertEqual(modifiee["expire_at"], annonce["expire_at"])
+        # On y a répondu : l'item et le sens ne changent plus, le reste si, et le joueur est prévenu
+        self.ok(self.en("membre").post(f"{url}/repondre", json={"message": "Je prends"}))
+        for change in ({"item": item}, {"sens": "cherche"}):
+            self.assertEqual(self.en("chef").put(url, json={**corps, **change}).status_code, 400)
+        self.ok(self.client.put(url, json=corps))                       # rien de changé : personne n'est prévenu
+        self.assertEqual(self.notifs("membre"), [])
+        self.assertEqual(self.ok(self.client.put(url, json={**corps, "nombre": 3}))["nombre"], 3)
+        self.assertEqual(len(self.notifs("membre")), 1)
+        self.ok(self.client.delete(url))
+        self.assertEqual(self.client.put(url, json=corps).status_code, 400)
 
     def test_conclue_par_la_cession(self):
         from api.services import annonces_commerce
@@ -245,6 +307,17 @@ class TestContrats(Base):
         self.assertEqual(r.status_code, attendu, r.text)
         return r.json()
 
+    def test_auteur_qui_livre(self):
+        """Le surplus d'une ville : l'auteur livre, celui qui accepte paie et confirme ; modifier n'y change rien."""
+        self.contrat = self.ok(self.proposer(auteur_execute=True))
+        corps = {**self.CONTRAT, "title": "Vendre du fer"}
+        self.assertTrue(self.ok(self.en("chef").put(f"/api/contrats/{self.contrat['id']}", json=corps))["auteur_execute"])
+        self.agir("membre", "accepter")
+        self.agir("membre", "terminer", 400)
+        self.agir("chef", "terminer")
+        self.assertEqual(self.agir("membre", "confirmer")["status"], "rempli")
+        self.assertIn("Contrat rempli : réclamez votre récompense en jeu", self.notifs("chef"))
+
     def test_parcours(self):
         self.contrat = self.ok(self.proposer(ville_id=self.ids["ville"]))
         self.agir("chef", "accepter", 400)
@@ -283,6 +356,79 @@ class TestContrats(Base):
             crud.delete_user(db, self.ids["user_membre"])
             contrat = db.get(models.Contrats, self.contrat["id"])
             self.assertEqual((contrat.status, contrat.preneur_id), ("ouvert", None))
+
+
+class TestContratsAnnonces(TestAnnonces):
+    """Répondre à une petite annonce en proposant un contrat."""
+    # Seulement les tests propres à cette classe
+    test_droits_et_saisie = test_prix_de_depart = test_repondre_puis_fermer = test_modifier = test_repondre_en_son_nom = test_repondre_avec_sa_deuxieme_civilisation = test_conclue_par_la_cession = None
+
+    def proposer(self, nom, annonce, **champs):
+        return self.en(nom).post("/api/contrats/create", json={**TestContrats.CONTRAT, "type": "livraison", "annonce_id": annonce["id"], **champs})
+
+    def agir(self, nom, contrat, action, attendu=200, **champs):
+        r = self.en(nom).post(f"/api/contrats/{contrat['id']}/{action}", json=champs)
+        self.assertEqual(r.status_code, attendu, r.text)
+        return r.json()
+
+    def liste(self, nom):
+        return [c["id"] for c in self.ok(self.en(nom).get("/api/contrats/list"))]
+
+    def test_annonce_qui_cherche(self):
+        """L'auteur livre, le dirigeant qui accepte paie et confirme."""
+        annonce = self.ok(self.publier(item=self.item()))
+        self.assertEqual(self.proposer("chef", annonce).status_code, 400)
+        contrat = self.ok(self.proposer("inconnu", annonce))
+        self.assertTrue(contrat["auteur_execute"])
+        self.assertEqual(contrat["annonce"]["id"], annonce["id"])
+        self.assertEqual(self.proposer("inconnu", annonce).status_code, 400)   # une seule à la fois
+        autre = self.ok(self.proposer("membre", annonce))
+        self.assertEqual(len(self.notifs("chef")), 2)
+        # Entre les deux côtés seulement
+        self.assertEqual((self.liste(None), self.liste("membre")), ([], [autre["id"]]))
+        self.assertCountEqual(self.liste("chef"), [contrat["id"], autre["id"]])
+        vues = {nom: self.ok(self.en(nom).get("/api/annonces/list"))[0] for nom in (None, "chef", "membre")}
+        self.assertEqual({nom: (len(a["contrats"]), a["peut_proposer_contrat"]) for nom, a in vues.items()}, {None: (0, True), "chef": (2, False), "membre": (1, False)})
+        self.agir("membre", contrat, "accepter", 400)
+        self.agir("chef", contrat, "accepter")
+        # L'annonce est conclue, l'autre proposition close
+        self.assertEqual(self.ok(self.en("chef").get("/api/annonces/list")), [])
+        self.assertIn("Contrat clos sans suite", self.notifs("membre"))
+        self.agir("chef", autre, "accepter", 400)
+        self.assertEqual(self.liste(None), [contrat["id"]])
+        self.agir("chef", contrat, "terminer", 400)
+        self.agir("inconnu", contrat, "terminer")
+        self.agir("inconnu", contrat, "confirmer", 400)
+        self.assertEqual(self.agir("chef", contrat, "confirmer")["status"], "rempli")
+        self.assertIn("Contrat rempli : réclamez votre récompense en jeu", self.notifs("inconnu"))
+
+    def test_annonce_qui_offre_puis_abandon(self):
+        """L'auteur paie, le dirigeant livre ; abandonné, le contrat est clos."""
+        annonce = self.ok(self.publier(item=self.item(), sens="offre"))
+        contrat = self.ok(self.proposer("inconnu", annonce))
+        self.assertFalse(contrat["auteur_execute"])
+        self.agir("chef", contrat, "accepter")
+        self.assertIn("terminer", self.ok(self.en("chef").get("/api/contrats/list"))[0]["actions"])
+        self.assertEqual(self.agir("chef", contrat, "abandonner", motif="Plus de fer")["status"], "annule")
+
+    def test_refus_et_annonce_retiree(self):
+        annonce = self.ok(self.publier(item=self.item()))
+        contrat = self.ok(self.proposer("inconnu", annonce))
+        self.assertEqual(self.agir("chef", contrat, "refuser", motif="Trop cher")["note"], "Trop cher")
+        self.assertEqual(self.liste(None), [])
+        contrat = self.ok(self.proposer("inconnu", annonce))
+        self.ok(self.en("chef").delete(f"/api/annonces/{annonce['id']}"))
+        self.agir("chef", contrat, "accepter", 400)
+        self.assertEqual(self.proposer("membre", annonce).status_code, 400)
+
+    def test_nettoyage(self):
+        accepte, attente = (self.ok(self.publier(item=self.item())) for _ in range(2))
+        contrats = [self.ok(self.proposer("inconnu", a)) for a in (accepte, attente)]
+        self.agir("chef", contrats[0], "accepter")
+        with Session(self.engine) as db:
+            crud.delete_civilisation(db, schemas.Users(**db.get(models.Users, self.ids["user_chef"]).model_dump()), self.ids["civ"])
+            etats = [db.get(models.Contrats, c["id"]) for c in contrats]
+            self.assertEqual([(c.status, c.annonce_id) for c in etats], [("en_cours", None), ("annule", None)])
 
 
 class TestConseils(Base):

@@ -409,7 +409,7 @@ class ScoreRpApiTest(BaseApi):
         public = self.en(None).get(f"/api/score-rp/civilisation/{self.ids['civ']}").json()
         self.assertEqual([v["title"] for v in public["villes"]], ["Val"])
         self.assertEqual(public["total"]["UC"], 1)
-        # La caserne de la ville privée compte dans le total, plafonnée à 75 % des UC de sa ville (aucune) : 0 UM
+        # La caserne de la ville privée compte dans le total, plafonnée aux UC de sa ville (aucune) : 0 UM
         self.assertEqual(public["total"]["UM"], 0)
         membre = self.en("membre").get(f"/api/score-rp/civilisation/{self.ids['civ']}").json()
         self.assertEqual(len(membre["villes"]), 2)
@@ -452,16 +452,17 @@ class ScoreRpApiTest(BaseApi):
         from api.services import crud_troupes
         for _ in range(3):
             self.declarer("immeuble", "Maison")   # 9 UC
-        self.declarer("forteresse", "Fort 1")     # 6 UM, plafonnées à 6,75
+        self.declarer("forteresse", "Fort 1")
         self.declarer("forteresse", "Fort 2")
-        self.declarer("forteresse", "Fort 3")     # 9 UM, plafonnées à 6,75
+        self.declarer("forteresse", "Fort 3")
+        self.declarer("forteresse", "Fort 4")     # 12 UM, plafonnées à 9
         with Session(self.engine) as db:
             levee = crud_troupes.levee_ville(db, db.get(models.Villes, self.ids["ville"]))
-        self.assertEqual((levee["population"], levee["armee"], levee["disponibles"]), (9, 6, 6))
+        self.assertEqual((levee["population"], levee["armee"], levee["disponibles"]), (9, 9, 9))
 
     def test_armees_publiques_pour_la_carte(self):
         self.declarer("immeuble", "Maison")   # 3 UC
-        self.declarer("caserne", "Caserne")           # 1 UM, sous le plafond de 2,25
+        self.declarer("caserne", "Caserne")           # 1 UM, sous le plafond de 3
         self.declarer("caserne", "Caserne cachée", ville=self.ids["privee"])
         reponse = self.client.get("/api/score-rp/armees")
         self.assertEqual(reponse.status_code, 200)
@@ -522,6 +523,39 @@ class ConnexionsApiTest(BaseApi):
 
     def connexion(self, reponse, autre):
         return next(c for c in reponse.json()["connexions"] if c["autre"]["id"] == self.ids[autre])
+
+    def test_marche_et_zone_commerciale(self):
+        """Une zone commerciale demande un marché, que l'on ne retire plus tant qu'elle existe ; port et marché ont un nombre."""
+        from fastapi import HTTPException
+        from api.services import crud
+        def exiger():
+            with Session(self.engine) as db:
+                crud.check_zone_commerciale(db, "commerciale", self.ids["ville"])
+        with self.assertRaises(HTTPException):
+            exiger()
+        corps = {"ville_id": self.ids["ville"], "type": "marche", "nombre": 4}
+        self.assertEqual(self.en("chef").post("/api/score-rp/batiments", json={**corps, "nombre": -1}).status_code, 400)
+        r = self.en("chef").post("/api/score-rp/batiments", json=corps)
+        self.assertEqual(r.status_code, 200, r.text)
+        marche = r.json()["batiments"][-1]
+        self.assertEqual(marche["nombre"], 4)
+        exiger()
+        # Renommer garde le nombre ; vide, il s'efface
+        lire = lambda **c: self.client.put(f"/api/score-rp/batiments/{marche['id']}", json=c).json()["batiments"][-1]["nombre"]
+        self.assertEqual((lire(nom="Halles"), lire(nombre=None)), (4, None))
+        with Session(self.engine) as db:
+            zone = models.Cartographie(title="Halles", dimension_id=1, shape_type="Polygon", coordinates="[]", type="commerciale", type_id=self.ids["ville"])
+            db.add(zone)
+            db.commit()
+            zoneID = zone.id
+        self.assertEqual(self.client.delete(f"/api/score-rp/batiments/{marche['id']}").status_code, 400)
+        with Session(self.engine) as db:
+            db.delete(db.get(models.Cartographie, zoneID))
+            db.commit()
+        self.assertEqual(self.client.delete(f"/api/score-rp/batiments/{marche['id']}").status_code, 200)
+        # Un autre bâtiment ne compte rien
+        r = self.en("chef").post("/api/score-rp/batiments", json={"ville_id": self.ids["ville"], "type": "maison", "nombre": 3})
+        self.assertIsNone(r.json()["batiments"][-1]["nombre"])
 
     def test_route_interne_reunit_les_villes(self):
         self.declarer("immeuble", "Maison")
@@ -629,15 +663,33 @@ class CommerceApiTest(ConnexionsApiTest):
         self.assertEqual(r.status_code, 200, r.text)
         return next(b for b in r.json()["batiments"] if b["nom"] == nom)["id"]
 
-    def ceder(self, item, nombre=1, qui="chef", fin=None):
+    def ceder(self, item, nombre=1, qui="chef", fin=None, **champs):
         return self.en(qui).post("/api/score-rp/cessions", json={"ville_id": self.ids["ville"], "acheteur_id": self.ids["autre"],
-                                                                 "item": item, "nombre": nombre, "fin_rp": fin or self.fin})
+                                                                 "item": item, "nombre": nombre, "fin_rp": fin or self.fin, **champs})
 
     def commerce(self, qui, civ):
         return self.en(qui).get(f"/api/score-rp/civilisation/{self.ids[civ]}/commerce").json()
 
     def libres(self, commerce, item):
         return [i["libre"] for o in commerce["offres"] for i in o["items"] if i["item"] == item]
+
+    def test_propositions_commerciales(self):
+        simple = self.connexion(self.relier("etrangere", caravanier=False), "etrangere")   # sans caravanier : pas commerciale
+        self.assertEqual(self.commerce("chef", "civ")["propositions"], [])
+        self.en("chef").delete(f"/api/score-rp/connexions/{simple['id']}")   # une seule route entre deux villes
+        self.assertIn(self.ids["ville"], [v["id"] for v in self.commerce("chef", "civ")["villes"]])
+        c = self.connexion(self.relier("privee", caravanier=True), "privee")      # interne : ouverte, pas une proposition
+        self.assertEqual(c["status"], "ouverte")
+        self.relier("etrangere", caravanier=True)
+        envoyee, = self.commerce("chef", "civ")["propositions"]
+        self.assertEqual((envoyee["recue"], envoyee["peut_agir"], envoyee["ville"]["id"], envoyee["autre"]["id"]),
+                         (False, True, self.ids["ville"], self.ids["etrangere"]))
+        self.assertFalse(self.commerce("membre", "civ")["propositions"][0]["peut_agir"])
+        recue, = self.commerce("voisin", "autre")["propositions"]
+        self.assertEqual((recue["id"], recue["recue"], recue["ville"]["id"]), (envoyee["id"], True, self.ids["etrangere"]))
+        self.assertEqual(self.en("voisin").post(f"/api/score-rp/connexions/{recue['id']}/accepter").status_code, 200)
+        commerce = self.commerce("chef", "civ")
+        self.assertEqual((commerce["propositions"], commerce["partenaires"][0]["vers"]), ([], "ouverte"))
 
     def test_items_cedes_puis_utilises(self):
         self.route_commerciale()
@@ -668,19 +720,46 @@ class CommerceApiTest(ConnexionsApiTest):
         self.assertEqual(r.json()["score"]["UM"], 1 + catalogue.POINTS_PAR_ITEM)
         recue = self.commerce("voisin", "autre")["recues"][0]
 
-        # Le cédant ne supprime pas la mine (la cession manquerait) et ne renonce pas ; l'acheteur, si
+        # Le cédant ne supprime pas la mine (la cession manquerait) ; l'acheteur révoque la cession, en disant pourquoi
         r = self.en("chef").delete(f"/api/score-rp/batiments/{mine}")
         self.assertEqual(r.status_code, 400)
         self.assertIn("il manque 2 × Fer", r.json()["detail"])
-        self.assertEqual(self.en("chef").post(f"/api/score-rp/cessions/{recue['id']}/annuler").status_code, 403)
-        r = self.en("voisin").post(f"/api/score-rp/cessions/{recue['id']}/annuler")
+        self.assertEqual(self.revoquer("membre", recue["id"], "Non").status_code, 403)
+        self.assertEqual(self.revoquer("voisin", recue["id"], "  ").status_code, 400)
+        self.assertEqual(self.revoquer("voisin", recue["id"], "x" * 501).status_code, 400)
+        r = self.revoquer("voisin", recue["id"], "Nos forges ferment")
         self.assertEqual(r.status_code, 200, r.text)
         self.assertEqual(r.json()["recues"], [])
-        self.assertEqual(r.json()["closes"][0]["status"], "annulee")
+        close = r.json()["closes"][0]
+        self.assertEqual((close["status"], close["revoque_par"], close["motif"]), ("annulee", "acheteur", "Nos forges ferment"))
+        self.assertIn("Motif : Nos forges ferment", self.derniere_note("user_chef").text)
+        self.assertEqual(self.revoquer("voisin", recue["id"], "Encore").status_code, 400)   # déjà terminée
         nuit = {b["id"]: b for b in self.en("voisin").get(f"/api/score-rp/ville/{self.ids['etrangere']}").json()["batiments"]}
         self.assertEqual((nuit[forge]["produits"], nuit[forge]["statut"]), (0, "manque"))   # plus de fer : elle ne produit plus
         self.assertEqual(nuit[caserne]["points"]["UM"], 1)
         self.assertEqual(self.libres(self.commerce("chef", "civ"), "fer"), [6])
+
+    def revoquer(self, qui, cessionID, motif):
+        return self.en(qui).post(f"/api/score-rp/cessions/{cessionID}/revoquer", json={"motif": motif})
+
+    def derniere_note(self, qui):
+        with Session(self.engine) as db:
+            return db.exec(select(models.Notifications).where(models.Notifications.user_id == self.ids[qui], models.Notifications.type == "commerce")
+                           .order_by(models.Notifications.id.desc())).first()
+
+    def test_cedant_revoque(self):
+        self.route_commerciale()
+        self.declarer("mine", "Mine")
+        cession = self.ceder("fer", 2).json()["donnees"][0]
+        r = self.revoquer("chef", cession["id"], "Traité rompu")
+        self.assertEqual(r.status_code, 200, r.text)
+        commerce = r.json()
+        self.assertEqual((commerce["civilisation"]["id"], commerce["donnees"], self.libres(commerce, "fer")), (self.ids["civ"], [], [6]))
+        self.assertEqual((commerce["closes"][0]["revoque_par"], commerce["closes"][0]["motif"]), ("cedant", "Traité rompu"))
+        note = self.derniere_note("user_voisin")
+        self.assertIn("révoque une cession", note.title)
+        self.assertIn("Motif : Traité rompu", note.text)
+        self.assertEqual(self.commerce("voisin", "autre")["closes"][0]["motif"], "Traité rompu")
 
     def test_item_fini_cede(self):
         self.route_commerciale()
@@ -716,7 +795,10 @@ class CommerceApiTest(ConnexionsApiTest):
         self.assertEqual(self.ceder("fer", 2, fin="0001-01-01").status_code, 400)   # date passée
         self.assertEqual(self.ceder("inconnu").status_code, 400)
         self.assertEqual(self.ceder("fer", 0).status_code, 400)
-        self.assertEqual(self.ceder("fer", 4).status_code, 200)
+        self.assertEqual(self.ceder("fer", 1, prix_petits=-1).status_code, 400)
+        r = self.ceder("fer", 4, prix_petits=12)
+        self.assertEqual(r.status_code, 200, r.text)
+        self.assertEqual(r.json()["donnees"][0]["prix_petits"], 12)
 
     def test_cession_echue(self):
         import datetime as dt

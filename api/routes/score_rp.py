@@ -33,6 +33,7 @@ class BatimentCreate(BaseModel):
     religion_id: int | None = None          # bâtiment religieux
     commerce_id: int | None = None          # source : commerce qui l'exploite (facultatif)
     animaux: dict[str, int] | None = None   # pâturage : { "moutons": 6 }
+    nombre: int | None = None               # port : bateaux ; marché : commerces (facultatif)
     interieur_remparts: bool | None = None
     # Facultatifs, enregistrés avec le bâtiment (mêmes règles que /production et /receptions)
     productions: dict[str, int] | None = None  # atelier
@@ -44,6 +45,7 @@ class BatimentUpdate(BaseModel):
     religion_id: int | None = None
     commerce_id: int | None = None          # source : null, plus d'exploitant
     animaux: dict[str, int] | None = None
+    nombre: int | None = None
     interieur_remparts: bool | None = None
     productions: dict[str, int] | None = None
     item: str | None = None
@@ -85,7 +87,11 @@ class CessionCreate(BaseModel):
     item: str                               # item brut, fini ou complexe
     nombre: int = 1
     fin_rp: str                             # date RP de fin, « 0012-03-01 » (comprise)
+    prix_petits: int | None = None          # prix du tout en petits tetras (facultatif, payé en jeu)
     annonce_id: int | None = None           # petite annonce que cette cession conclut
+
+class CessionRevoquer(BaseModel):
+    motif: str | None = None                # obligatoire : pourquoi, envoyé à l'autre civilisation
 
 class OccupationCreate(BaseModel):
     guerre_id: int
@@ -312,10 +318,10 @@ def create_cession(body: CessionCreate, current_user: CurrentUser, db: Session =
     # Renvoie le commerce de la civilisation qui cède
     return _json(service.creer_cession(db, current_user, body.model_dump()))
 
-@router.post("/cessions/{CessionID}/annuler")
-def cancel_cession(CessionID: int, current_user: CurrentUser, depuis: int | None = None, db: Session = Depends(get_db)):
-    # L'acheteur renonce (ou un modérateur RP annule) ; `depuis` : civilisation dont renvoyer le commerce
-    return _json(service.annuler_cession(db, current_user, CessionID, depuis))
+@router.post("/cessions/{CessionID}/revoquer")
+def revoke_cession(CessionID: int, body: CessionRevoquer, current_user: CurrentUser, depuis: int | None = None, db: Session = Depends(get_db)):
+    # L'une des deux civilisations (ou un modérateur RP) y met fin ; `depuis` : celle qui agit, dont renvoyer le commerce
+    return _json(service.revoquer_cession(db, current_user, CessionID, body.motif, depuis))
 
 
 @router.get("/guerres/{GuerreID}/occupations")
