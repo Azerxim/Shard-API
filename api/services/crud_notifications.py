@@ -3,7 +3,7 @@ Notifications du site : la cloche de la barre de ShardUI-2.
 
 - Écrites par les autres domaines au moment des faits : appels aux armes, invitations d'alliance, liens de parenté à
   accepter, lectures tracées, révélations, décisions des modérateurs RP, demandes à leur soumettre, événements annulés,
-  compagnies de mercenaires engagées, étapes des élections (ouverture du scrutin et du vote, second tour, résultat).
+  compagnies de mercenaires engagées, nouveaux comptes à activer, étapes des élections (ouverture du scrutin et du vote, second tour, résultat).
 - Jamais adressées à celui qui agit, ni à un compte désactivé.
 - Chaque joueur choisit où il reçoit chaque famille : site, Discord, téléphone (envoi_notifications.py) ; il peut suivre
   une fiche sans en être membre (abonnements.py).
@@ -13,7 +13,7 @@ Notifications du site : la cloche de la barre de ShardUI-2.
 import datetime as dt
 
 from fastapi import HTTPException
-from sqlmodel import Session, col, delete, func, select
+from sqlmodel import Session, col, delete, func, select, update
 
 from ..db import models, schemas
 from . import envoi_notifications
@@ -60,6 +60,21 @@ def notifier(db: Session, destinataires, type_: str, title: str, text: str | Non
     # Canaux choisis par chacun : Discord et appareils sont servis ici, le site reçoit une ligne
     for user_id in envoi_notifications.distribuer(db, actifs, type_, title, text, link):
         db.add(models.Notifications(user_id=user_id, type=type_, title=title, text=text, link=link))
+    db.commit()
+
+def annoncer_inscription(db: Session, user: models.Users):
+    # Un nouveau compte est désactivé : les modérateurs RP et les administrateurs ont à l'activer
+    nom = user.full_name or user.username
+    notifier(db, moderateurs(db), "moderation", f"Nouveau compte à activer : {nom}", f"#{user.username} vient de s'inscrire.", f"/users/{user.id}", sauf=user.id)
+
+def annoncer_activation(db: Session, userID: int):
+    # Au joueur, une fois son compte actif (un compte désactivé ne reçoit rien)
+    notifier(db, {userID}, "decision", "Votre compte est actif", "Vous pouvez maintenant ajouter, modifier et supprimer vos contenus sur Tetrago. Bienvenue !", "/")
+
+def clore_inscription(db: Session, userID: int):
+    # Compte activé ou supprimé : sa notification est lue pour toute l'équipe, plus personne n'a à s'en occuper
+    N = models.Notifications
+    db.exec(update(N).where(N.type == "moderation", N.link == f"/users/{userID}", col(N.read_at).is_(None)).values(read_at=dt.datetime.now()))
     db.commit()
 
 #endregion

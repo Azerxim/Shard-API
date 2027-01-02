@@ -45,6 +45,9 @@ class UserUpdate(BaseModel):
     is_admin: Optional[bool] = None
     is_moderateur: Optional[bool] = None
 
+class UserActivation(BaseModel):
+    actif: bool
+
 class UserRead(BaseModel):
     id: int
     username: str

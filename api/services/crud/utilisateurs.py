@@ -114,11 +114,14 @@ def create_user(db: Session, user):
         email=user.email,
         hashed_password=hash_password(user.password),
         is_admin=False,
-        is_disabled=False,
+        is_disabled=True,  # activé ensuite par un modérateur RP ou un administrateur (definir_activation)
         is_visible=True
     )
     db.add(db_user)
     db.commit()
+    db.refresh(db_user)
+    from .. import crud_notifications  # import local : crud_notifications importe crud
+    crud_notifications.annoncer_inscription(db, db_user)
     db.refresh(db_user)
     return build_user_read(db_user, include_email=True)
 
@@ -153,6 +156,30 @@ def update_user(db: Session, user_id: int, user_update: schemas.UserUpdate):
     return build_user_read(user, include_email=True)
 
 
+def definir_activation(db: Session, current_user, user_id: int, actif: bool):
+    """Active ou désactive un compte : modérateurs RP et administrateurs. Jamais le sien ; celui d'un administrateur
+    seulement par un administrateur."""
+    if current_user.is_disabled or not (current_user.is_admin or current_user.is_moderateur):
+        raise HTTPException(status_code=403, detail="Seul un modérateur RP ou un administrateur peut activer ou désactiver un compte")
+    user = get_user_by_id(db, user_id)
+    if not user:
+        raise HTTPException(status_code=404, detail="Cet utilisateur n'existe pas")
+    if user.id == current_user.id:
+        raise HTTPException(status_code=403, detail="Vous ne pouvez pas activer ou désactiver votre propre compte")
+    if user.is_admin and not current_user.is_admin:
+        raise HTTPException(status_code=403, detail="Seul un administrateur peut activer ou désactiver le compte d'un administrateur")
+    change = user.is_disabled == actif
+    user.is_disabled = not actif
+    db.add(user)
+    db.commit()
+    if actif and change:
+        from .. import crud_notifications  # import local : crud_notifications importe crud
+        crud_notifications.clore_inscription(db, user.id)
+        crud_notifications.annoncer_activation(db, user.id)
+    db.refresh(user)
+    return build_user_read(user, include_email=bool(current_user.is_admin))
+
+
 def delete_user(db: Session, user_id: int):
     user = get_user_by_id(db, user_id)
     if not user:
@@ -166,4 +193,6 @@ def delete_user(db: Session, user_id: int):
     crud_fermes.supprimer_fermes_utilisateur(db, user.id)
     db.delete(user)
     db.commit()
+    from .. import crud_notifications
+    crud_notifications.clore_inscription(db, user_id)
     return {"fonction": "delete_user", "resultat": "Utilisateur supprimé"}

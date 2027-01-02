@@ -45,7 +45,16 @@ async def update_current_user(current_user: Annotated[schemas.Users, Depends(cru
     if not current_user.is_admin and (user_update.is_admin is not None or user_update.is_moderateur is not None):
         raise HTTPException(status_code=403, detail="Seul un administrateur peut modifier les rôles")
 
+    # Activation : mêmes règles que PUT /{user_id}/activation (jamais son propre compte)
+    if user_update.is_disabled is not None and user_update.is_disabled != db_user.is_disabled:
+        crud.definir_activation(db, current_user, user_id, not user_update.is_disabled)
+
     return crud.update_user(db=db, user_id=user_id, user_update=user_update)
+
+@router.put("/{user_id}/activation", response_model=schemas.UserRead)
+def update_activation(current_user: Annotated[schemas.Users, Depends(crud.secu_get_current_active_user)], user_id: int, body: schemas.UserActivation, db: Session = Depends(get_db)):
+    """Activer ou désactiver un compte (modérateur RP ou administrateur). Un compte désactivé lit, mais n'écrit plus."""
+    return crud.definir_activation(db, current_user, user_id, body.actif)
 
 @router.delete("/delete/{user_id}", tags=["Users"])
 async def delete_current_user(current_user: Annotated[schemas.Users, Depends(crud.secu_get_current_active_user)], user_id: int, db: Session = Depends(get_db)):
@@ -85,13 +94,17 @@ def read_moderateurs(db: Session = Depends(get_db)):
     return JSONResponse(content=jsonable_encoder(crud.get_moderateurs_publics(db)))
 
 @router.get("/list", response_model=List[schemas.UserRead])
-async def get_users_list(current_user: Annotated[schemas.Users, Depends(crud.secu_get_current_active_admin)], db: Session = Depends(get_db)):
-    """Récupérer la liste de tous les utilisateurs (admin uniquement)"""
+async def get_users_list(current_user: Annotated[schemas.Users, Depends(crud.secu_get_current_active_user)], db: Session = Depends(get_db)):
+    """Récupérer la liste de tous les utilisateurs (modérateurs RP et administrateurs)"""
     from sqlmodel import select
 
+    crud.exiger_compte_actif(current_user)
+    if not current_user.is_admin and not current_user.is_moderateur:
+        raise HTTPException(status_code=403, detail="Accès réservé aux modérateurs RP et aux administrateurs")
+
     results = db.exec(select(models.Users)).all()
-    # L'appelant est administrateur : l'e-mail fait partie des informations d'administration
-    return JSONResponse(content=jsonable_encoder([crud.build_user_read(user, include_email=True) for user in results]))
+    # L'e-mail fait partie des informations d'administration : pas pour un modérateur RP
+    return JSONResponse(content=jsonable_encoder([crud.build_user_read(user, include_email=bool(current_user.is_admin)) for user in results]))
 
 #endregion
 # -----------------------------------------------
@@ -110,6 +123,7 @@ def start_oauth_login(provider: str, db: Session = Depends(get_db)):
 @router.get("/oauth/{provider}/link")
 def start_oauth_link(current_user: Annotated[schemas.Users, Depends(crud.secu_get_current_active_user)], provider: str, db: Session = Depends(get_db)):
     # { url } : adresse d'autorisation du fournisseur, pour lier un compte à l'utilisateur connecté
+    crud.exiger_compte_actif(current_user)  # route GET, mais lier un compte est une modification
     return JSONResponse(content=jsonable_encoder(oauth.start_authorization(db, provider, "link", current_user)))
 
 @router.get("/oauth/{provider}/callback")

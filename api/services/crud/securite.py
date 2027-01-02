@@ -4,7 +4,7 @@ import json
 import secrets
 from typing import Annotated
 
-from fastapi import Depends, HTTPException, status
+from fastapi import Depends, HTTPException, Request, status
 from fastapi.security import OAuth2PasswordBearer
 from sqlmodel import Session, select
 from topazdevsdk import colors
@@ -33,15 +33,24 @@ async def secu_get_current_user(token: Annotated[str, Depends(oauth2_scheme)], d
     return user
 
 
-async def secu_get_current_active_user(current_user: Annotated[schemas.Users, Depends(secu_get_current_user)]):
-    if current_user.is_disabled:
-        raise HTTPException(status_code=400, detail="Inactive user")
+COMPTE_INACTIF = "Votre compte n'est pas actif : vous pouvez consulter le site, mais pas ajouter, modifier ou supprimer. Un modérateur RP ou un administrateur doit l'activer."
+
+
+def exiger_compte_actif(user):
+    if user.is_disabled:
+        raise HTTPException(status_code=403, detail=COMPTE_INACTIF)
+
+
+async def secu_get_current_active_user(request: Request, current_user: Annotated[schemas.Users, Depends(secu_get_current_user)]):
+    """Utilisateur connecté. Un compte désactivé peut lire (GET), jamais écrire ; une route GET qui engage une
+    modification appelle elle-même exiger_compte_actif."""
+    if request.method not in ("GET", "HEAD"):
+        exiger_compte_actif(current_user)
     return current_user
 
 
 async def secu_get_current_active_admin(current_user: Annotated[schemas.Users, Depends(secu_get_current_user)]):
-    if current_user.is_disabled:
-        raise HTTPException(status_code=400, detail="Inactive user")
+    exiger_compte_actif(current_user)
     if not current_user.is_admin:
         raise HTTPException(status_code=403, detail="Access denied")
     return current_user

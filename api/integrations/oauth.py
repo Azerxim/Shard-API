@@ -281,6 +281,7 @@ def complete_authorization(db: Session, provider: str, code: str, state: str):
         user = crud.get_user_by_id(db, user_id) if user_id else None
         if not user:
             raise HTTPException(status_code=404, detail="Le compte à lier n'existe plus")
+        crud.exiger_compte_actif(user)
         if link and link.user_id != user.id:
             raise HTTPException(status_code=400, detail=f"Ce compte {label} est déjà lié à un autre compte Tetrago")
         existing = _user_link(db, user.id, provider)
@@ -293,8 +294,6 @@ def complete_authorization(db: Session, provider: str, code: str, state: str):
         user = crud.get_user_by_id(db, link.user_id)
         if not user:
             raise HTTPException(status_code=404, detail="Le compte Tetrago lié n'existe plus")
-        if user.is_disabled:
-            raise HTTPException(status_code=403, detail="Ce compte Tetrago est désactivé")
 
     # Pseudo et avatar tenus à jour à chaque passage
     link.username = identity["username"]

@@ -220,13 +220,22 @@ dans `{ code, user }` ; il ne délivre pas de jeton. ShardUI-2 appelle `/login` 
 | Dépendance (`api/services/crud/securite.py`) | Exige |
 | --- | --- |
 | `secu_get_current_user` | Jeton valide et non expiré (sinon 401) |
-| `secu_get_current_active_user` | Idem, et compte non désactivé (sinon 400) |
-| `secu_get_current_active_admin` | Idem, et `is_admin` (sinon 403) |
+| `secu_get_current_active_user` | Idem ; un compte désactivé peut lire (`GET`), toute écriture est refusée (403) |
+| `secu_get_current_active_admin` | Idem, compte actif et `is_admin` (sinon 403) |
 | `secu_get_current_user_optional` | Rien : renvoie l'utilisateur si un jeton valide est fourni, sinon `None` |
 
 `secu_get_current_user_optional` sert aux routes publiques dont la réponse dépend du demandeur : `/api/users/id/{id}`
 et `/api/users/name/{username}` ne joignent l'e-mail du profil que pour son propriétaire ou un administrateur
 (`crud.viewer_sees_private`). Les autres appelants reçoivent `email: null`.
+
+### Comptes actifs et désactivés
+
+Un compte créé à l'inscription est **désactivé** (`Users.is_disabled`) : son joueur se connecte et consulte le site, mais
+n'ajoute, ne modifie et ne supprime rien (403), y compris son profil et ses comptes liés, tant qu'un modérateur RP ou un
+administrateur ne l'a pas activé (`PUT /api/users/{user_id}/activation`). Personne n'active ou ne désactive son propre
+compte ; celui d'un administrateur ne l'est que par un administrateur. Un modérateur ou un administrateur désactivé perd
+ses pouvoirs. Une route `GET` qui engage une modification appelle `crud.exiger_compte_actif`. Seule exception : marquer
+ses notifications comme lues.
 
 ### Rôles
 
@@ -438,11 +447,12 @@ Les réponses n'ont pas toutes le même format : selon les routes, le statut est
 | Méthode | Chemin | Droits | Description |
 | --- | --- | --- | --- |
 | POST | `/create` | — | Inscription (`username`, `email`, `password`) ; nom et e-mail uniques |
-| PUT | `/update/{user_id}` | U (soi-même ou A) | Modifie un profil ; seul un administrateur change `is_admin` / `is_moderateur` |
+| PUT | `/update/{user_id}` | U (soi-même ou A) | Modifie un profil ; seul un administrateur change `is_admin` / `is_moderateur` ; `is_disabled` suit les règles de `/{user_id}/activation` |
+| PUT | `/{user_id}/activation` | M | `{ actif }` : active ou désactive un compte, jamais le sien ; celui d'un administrateur : A |
 | DELETE | `/delete/{user_id}` | U (soi-même ou A) | Refusé tant que l'utilisateur est fondateur d'une entité |
 | GET | `/name/{username}` | — | Profil par nom ; e-mail seulement pour lui-même ou un administrateur |
 | GET | `/id/{user_id}` | — | Profil par identifiant ; e-mail seulement pour lui-même ou un administrateur |
-| GET | `/list` | A | Liste des utilisateurs, e-mails compris |
+| GET | `/list` | M | Liste des utilisateurs ; e-mails pour un administrateur seulement |
 | POST | `/login` | — | Vérifie les identifiants, renvoie `{ code, user }` |
 | POST | `/token` | — | Délivre un jeton (formulaire OAuth2) |
 | GET | `/me` | U | Profil de l'utilisateur connecté |
@@ -1097,6 +1107,8 @@ ceux d'une alliance, les gestionnaires de sa civilisation chef de file ; ceux d'
 | `lien` | Lien accepté ou refusé | Joueur qui l'avait demandé |
 | `lecture` | Lecture tracée d'une action scellée | Auteurs de l'action (déposant et gestionnaires de l'entité) |
 | `revelation` | Révélation d'une action | Ses auteurs (sauf celui qui la révèle), et les gestionnaires des belligérants de sa guerre |
+| `decision` | Compte activé | Le joueur |
+| `moderation` | Nouveau compte à activer ; lue pour toute l'équipe dès que le compte est activé ou supprimé | Modérateurs RP et administrateurs |
 | `moderation` | Déclaration de guerre, ferme déclarée ou retouchée, piège révélé | Modérateurs RP et administrateurs (l'auteur exclu) |
 | `decision` | Déclaration refusée, ferme validée ou à corriger, piège jugé | Le demandeur (ou les auteurs de l'action) |
 | `guerre` | Guerre validée, guerre terminée | Gestionnaires des belligérants engagés (et le déclarant à la validation) |

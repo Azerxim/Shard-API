@@ -33,7 +33,9 @@ from .mots_de_passe import (
     verify_password,
 )
 from .securite import (
+    COMPTE_INACTIF,
     create_active_session,
+    exiger_compte_actif,
     loadsecurity,
     oauth2_scheme,
     oauth2_scheme_optional,
@@ -50,6 +52,7 @@ from .utilisateurs import (
     check_user_from_email,
     check_user_from_name,
     create_user,
+    definir_activation,
     delete_user,
     get_moderateurs_publics,
     get_user_by_email,
