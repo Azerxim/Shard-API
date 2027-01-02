@@ -1,5 +1,5 @@
 """
-Tests des routes du score RP (api/routes/score_rp.py, api/services/score_rp/service.py) sur une base en mémoire.
+Tests des routes du score RP (api/routes/score_rp.py, api/services/score_rp/service/) sur une base en mémoire.
 
 Depuis Shard-API :  .venv/bin/python -m unittest tests.test_score_rp_api -v
 """

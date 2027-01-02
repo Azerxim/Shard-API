@@ -91,7 +91,7 @@ async def lifespan(app_: FastAPI):
     # Références laissées par d'anciennes suppressions (alliances, guerres, personnages)
     cleanup = crud_nettoyage.nettoyer_references_orphelines(db)
     print(f"{colors.BColors.GREEN}INFO{colors.BColors.END}:     Références orphelines corrigées : {cleanup}")
-    # Score RP : population des villes = leurs UC, religions des villes = leurs UR (services/score_rp/service.py)
+    # Score RP : population des villes = leurs UC, religions des villes = leurs UR (services/score_rp/service/)
     synchronisees = score_rp_service.synchroniser_tout(db)
     print(f"{colors.BColors.GREEN}INFO{colors.BColors.END}:     Score RP : population et religions recalculées pour {synchronisees} civilisation(s)")
     seeded = crud_personnages.seed_referentiels(db)

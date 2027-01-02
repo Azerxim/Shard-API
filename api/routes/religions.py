@@ -148,7 +148,7 @@ def delete_religion_from_quartier(current_user: Annotated[schemas.Users, Depends
     result = crud.delete_religion_from_quartier(db=db, user=current_user, quartierID=QuartierID, religionID=religionID)
     return JSONResponse(content=jsonable_encoder(result))
 
-# Religions d'une ville : calculées à partir de ses bâtiments religieux (score RP, services/score_rp/service.py :
+# Religions d'une ville : calculées à partir de ses bâtiments religieux (score RP, services/score_rp/service/ :
 # influence = part des UR de la religion). Plus de saisie : ces trois routes répondent par une explication.
 MESSAGE_RELIGIONS_VILLE = ("Les religions d'une ville et leur influence se calculent à partir de ses bâtiments religieux "
                            "(chapelles, temples, monastères…) : déclarez-les dans la section « Bâtiments et score » de la ville.")

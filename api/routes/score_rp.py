@@ -11,7 +11,7 @@ from ..services import crud, releves
 from ..services.score_rp import admin, monuments, occupations, service
 
 # Score RP (SCORE_RP.md) : catalogue des règles, scores des villes et des civilisations, déclaration des bâtiments
-# (services/score_rp/service.py), des connexions (lot 6), du commerce (lot 7) et des occupations (lot 8). Les modifications renvoient le score de la ville recalculé.
+# (services/score_rp/service/), des connexions (lot 6), du commerce (lot 7) et des occupations (lot 8). Les modifications renvoient le score de la ville recalculé.
 def _catalogue_a_jour(db: Session = Depends(get_db)):
     # Les réglages des administrateurs et les monuments retenus s'appliquent au catalogue avant chaque requête
     service.rafraichir_catalogue(db)
