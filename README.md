@@ -69,7 +69,7 @@ Shard-API/
 │   ├── main.py            # Application, démarrage (lifespan), statiques, 404, inclusion des routeurs
 │   ├── core/              # Configuration (utils.py), version, rendu HTML de la documentation
 │   ├── db/                # database.py (moteur, vérification des tables), models.py, schemas.py
-│   ├── services/          # Logique métier : crud.py, crud_conflits, crud_personnages, crud_monde, crud_nettoyage
+│   ├── services/          # Logique métier : crud/ (un module par domaine), crud_conflits, crud_personnages, crud_monde, crud_nettoyage
 │   ├── integrations/      # oauth.py (Discord, Microsoft), discord_handler.py (bot)
 │   └── routes/            # Un routeur par domaine (+ _template.py comme point de départ)
 ├── templates/             # Pages Jinja2 (accueil, documentation, docs, redoc, 404)

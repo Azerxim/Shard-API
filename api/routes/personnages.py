@@ -20,9 +20,10 @@ def _json(content):
 #region Personnages
 
 @router.get("/list")
-def read_personnages(db: Session = Depends(get_db)):
+def read_personnages(apercu: bool = False, db: Session = Depends(get_db)):
     # [{ personnage, joueur, civilisation, ville, quartier, espece, classe, messages_count }]
-    return _json(crud_personnages.list_personnages(db))
+    # apercu : réponse allégée pour les listes (sans description longue, histoire coupée)
+    return _json(crud_personnages.list_personnages(db, apercu))
 
 @router.get("/read/{PersonnageID}")
 def read_personnage(PersonnageID: int, db: Session = Depends(get_db)):

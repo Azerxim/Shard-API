@@ -7,7 +7,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from starlette.exceptions import HTTPException as StarletteHTTPException
 from contextlib import asynccontextmanager
 
-from .db.database import get_db, create_db_and_tables, check_database_tables, migrate_commerces_owner_to_members, migrate_livres_civilisation_to_liens, migrate_catalogue_prix_en_petits_tetras, supprimer_ajustements_population, separer_logements, passer_au_systeme_de_production, supprimer_anciennes_liaisons, appliquer_equilibrage_temperance
+from .db.database import get_db, create_db_and_tables, check_database_tables, migrate_commerces_owner_to_members, migrate_livres_civilisation_to_liens, migrate_catalogue_prix_en_petits_tetras, supprimer_ajustements_population, separer_logements, passer_au_systeme_de_production, supprimer_anciennes_liaisons, appliquer_equilibrage_temperance, retirer_dates_reelles_rp
 
 from .core import utils
 from .core.compression import CompressionMiddleware
@@ -77,6 +77,7 @@ async def lifespan(app_: FastAPI):
     # Vérification des tables de la base de données existantes par rapport aux modèles
     print(f"{colors.BColors.GREEN}INFO{colors.BColors.END}:     Vérification des tables de la base de données...")
     check_database_tables()
+    retirer_dates_reelles_rp()
     print(f"{colors.BColors.GREEN}INFO{colors.BColors.END}:     Vérification terminée.")
     print(f"{colors.BColors.GREEN}INFO{colors.BColors.END}:     -------------------")
     

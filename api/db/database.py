@@ -372,6 +372,36 @@ def appliquer_equilibrage_temperance():
     if a_faire:
         print(f"Migration terminée : {renommes} bâtiment(s) changé(s) de type, {len(retires)} supprimé(s).")
 
+def retirer_dates_reelles_rp():
+    """
+    Dates réelles de 2026 dans des champs de date RP (2 janvier 2027) : le formulaire des magasins proposait la date du
+    jour réel. Ces dates sont effacées (colonnes facultatives de type DateRpSQL), après sauvegarde de la base. Une seule
+    fois (table migrationsfaites). À appeler après check_database_tables : toutes les colonnes doivent exister.
+    Sans « rp.debut » dans la configuration, la date RP est la date réelle : rien n'est changé.
+    """
+    from sqlalchemy import inspect, text
+    from ..core.date_rp import DateRpSQL
+    from . import models
+
+    nom = "dates_reelles_rp_2026"
+    tables = set(inspect(engine).get_table_names())
+    if "migrationsfaites" not in tables or migration_faite(nom) or not ((utils.CONFIG or {}).get("rp") or {}).get("debut"):
+        return
+    colonnes = [(table.name, colonne.name) for table in models.SQLModel.metadata.tables.values() if table.name in tables
+                for colonne in table.columns if isinstance(colonne.type, DateRpSQL) and colonne.nullable]
+    with engine.connect() as connection:
+        a_effacer = [(t, c, n) for t, c in colonnes
+                     if (n := connection.execute(text(f"SELECT COUNT(*) FROM {t} WHERE {c} LIKE '2026-%'")).scalar())]
+    if a_effacer and backup_database("retrait des dates réelles de 2026 des champs RP") is None:
+        print("Migration annulée : sans sauvegarde, les dates de 2026 sont gardées.")
+        return
+    with engine.begin() as connection:
+        for t, c, _ in a_effacer:
+            connection.execute(text(f"UPDATE {t} SET {c} = NULL WHERE {c} LIKE '2026-%'"))
+        noter_migration(connection, nom)
+    if a_effacer:
+        print("Migration terminée : dates réelles de 2026 effacées (" + ", ".join(f"{t}.{c} : {n}" for t, c, n in a_effacer) + ").")
+
 # Un tetra d'avant la frappe valait un diamant ; un diamant se frappe en 8 tetras de 8 petits tetras
 PETITS_TETRAS_PAR_ANCIEN_TETRA = 8 * 8
 

@@ -203,7 +203,7 @@ qui en redemande un au site).
 
 Les mots de passe sont stockés en **scrypt salé**, via `hashlib` (aucune dépendance externe). Le format en base est
 `scrypt$<n>$<r>$<p>$<sel hex>$<clé hex>` ; les paramètres de coût sont les constantes `SCRYPT_*` de
-`api/services/crud.py` (n = 2¹⁴, r = 8, p = 1, clé de 32 octets, sel de 16 octets).
+`api/services/crud/mots_de_passe.py` (n = 2¹⁴, r = 8, p = 1, clé de 32 octets, sel de 16 octets).
 
 `crud.verify_password` accepte aussi les empreintes de l'ancien schéma (SHA-256 sans sel, 64 caractères
 hexadécimaux) et signale qu'elles doivent être renouvelées ; `crud.check_password` s'en charge alors dans la foulée.
@@ -216,7 +216,7 @@ dans `{ code, user }` ; il ne délivre pas de jeton. ShardUI-2 appelle `/login` 
 
 ### Dépendances FastAPI
 
-| Dépendance (`api/services/crud.py`) | Exige |
+| Dépendance (`api/services/crud/securite.py`) | Exige |
 | --- | --- |
 | `secu_get_current_user` | Jeton valide et non expiré (sinon 401) |
 | `secu_get_current_active_user` | Idem, et compte non désactivé (sinon 400) |
@@ -256,8 +256,10 @@ Shard-API/
 │   │   ├── models.py            # Tables SQLModel
 │   │   └── schemas.py           # Corps de requête et réponses (Pydantic)
 │   ├── services/                # Logique métier
-│   │   ├── crud.py              # Sécurité, utilisateurs, bibliothèque, civilisations, villes, quartiers,
-│   │   │                        # religions, commerces, magasins, dimensions, cartographie, annonces Discord
+│   │   ├── crud/                # Un module par domaine : securite, mots_de_passe, droits, utilisateurs, discord,
+│   │   │                        # journaux, livres, civilisations, gouvernements, villes, quartiers, membres,
+│   │   │                        # religions, commerces, cartographie, lectures ; __init__.py les expose tous,
+│   │   │                        # on écrit toujours « crud.nom »
 │   │   ├── crud_conflits.py     # Alliances et guerres
 │   │   ├── crud_personnages.py  # Personnages, espèces, classes, messages attribués
 │   │   ├── crud_monde.py        # Statistiques du monde
@@ -754,7 +756,7 @@ Les notifications personnelles (site, message privé Discord, appareils) sont in
 
 | Méthode | Chemin | Droits | Description |
 | --- | --- | --- | --- |
-| GET | `/list` | — | `[{ personnage, joueur, civilisation, ville, quartier, espece, classe, messages_count }]` |
+| GET | `/list` | — | `[{ personnage, joueur, civilisation, ville, quartier, espece, classe, maison, religion, messages_count }]`. `?apercu=true` : sans `description_longue`, `description` coupée à 400 caractères (liste du site, recherche) |
 | GET | `/read/{PersonnageID}` | — | Fiche et messages attribués |
 | GET | `/user/{UserID}` | — | Personnages d'un joueur |
 | GET | `/residence/{Residence}/{ID}` | — | Habitants d'une civilisation, ville ou quartier |

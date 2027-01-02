@@ -16,7 +16,7 @@ Personnages.
 import datetime as dt
 
 from fastapi import HTTPException
-from sqlmodel import Session, select
+from sqlmodel import Session, col, func, select
 
 from ..db import models, schemas
 from .crud import (
@@ -25,7 +25,6 @@ from .crud import (
     get_journal,
     get_member_of_civilisation,
     get_quartier_by_id,
-    get_user_by_id,
     get_ville_by_id,
 )
 from .crud_conflits import is_moderateur
@@ -161,33 +160,53 @@ def _links_of_personnage(db: Session, personnageID: int):
     statement = select(models.PersonnageMessages).where(models.PersonnageMessages.personnage_id == personnageID)
     return db.exec(statement).all()
 
+# Éléments liés affichés avec un personnage : clé → (modèle, colonne du personnage, champs)
+LIES = {
+    "joueur": (models.Users, "user_id", ("id", "username", "full_name")),
+    "civilisation": (models.Civilisations, "civilisation_id", ("id", "title")),
+    "ville": (models.Villes, "ville_id", ("id", "title", "civilisation_id")),
+    "quartier": (models.Quartiers, "quartier_id", ("id", "title", "ville_id")),
+    "espece": (models.PersonnageEspeces, "espece_id", ("id", "title")),
+    "classe": (models.PersonnageClasses, "classe_id", ("id", "title")),
+    "maison": (models.Maisons, "maison_id", ("id", "title", "couleur", "icon")),
+    "religion": (models.Religions, "religion_id", ("id", "title", "color", "icon")),
+}
+APERCU_DESCRIPTION = 400  # caractères de l'histoire gardés dans l'aperçu (la carte en montre deux lignes)
+
+def _infos(db: Session, personnages) -> list[dict]:
+    """Fiches de plusieurs personnages, dans le même ordre. Une requête par type d'élément lié, quel que soit leur nombre."""
+    personnages = list(personnages)
+    if not personnages:
+        return []
+    lies = {}
+    for cle, (model, colonne, champs) in LIES.items():
+        ids = {ID for p in personnages if (ID := getattr(p, colonne))}
+        lignes = db.exec(select(*(getattr(model, champ) for champ in champs)).where(col(model.id).in_(ids))).all() if ids else []
+        lies[cle] = {ligne[0]: dict(zip(champs, ligne)) for ligne in lignes}
+    M = models.PersonnageMessages
+    messages = dict(db.exec(select(M.personnage_id, func.count()).where(col(M.personnage_id).in_([p.id for p in personnages]))
+                            .group_by(M.personnage_id)).all())
+    return [{
+        "personnage": p.model_dump(),
+        **{cle: lies[cle].get(getattr(p, colonne)) for cle, (_, colonne, _) in LIES.items()},
+        "messages_count": messages.get(p.id, 0),
+    } for p in personnages]
+
 def personnage_infos(db: Session, personnage: models.Personnages):
-    user = get_user_by_id(db, personnage.user_id) if personnage.user_id else None
-    civilisation = get_civilisation_by_id(db, personnage.civilisation_id) if personnage.civilisation_id else None
-    ville = get_ville_by_id(db, personnage.ville_id) if personnage.ville_id else None
-    quartier = get_quartier_by_id(db, personnage.quartier_id) if personnage.quartier_id else None
-    espece = db.get(models.PersonnageEspeces, personnage.espece_id) if personnage.espece_id else None
-    classe = db.get(models.PersonnageClasses, personnage.classe_id) if personnage.classe_id else None
-    maison = db.get(models.Maisons, personnage.maison_id) if personnage.maison_id else None
-    religion = db.get(models.Religions, personnage.religion_id) if personnage.religion_id else None
-    return {
-        "personnage": personnage.model_dump(),
-        "joueur": {"id": user.id, "username": user.username, "full_name": user.full_name} if user else None,
-        "civilisation": {"id": civilisation.id, "title": civilisation.title} if civilisation else None,
-        "ville": {"id": ville.id, "title": ville.title, "civilisation_id": ville.civilisation_id} if ville else None,
-        "quartier": {"id": quartier.id, "title": quartier.title, "ville_id": quartier.ville_id} if quartier else None,
-        "espece": {"id": espece.id, "title": espece.title} if espece else None,
-        "classe": {"id": classe.id, "title": classe.title} if classe else None,
-        "maison": {"id": maison.id, "title": maison.title, "couleur": maison.couleur, "icon": maison.icon} if maison else None,
-        "religion": {"id": religion.id, "title": religion.title, "color": religion.color, "icon": religion.icon} if religion else None,
-        "messages_count": len(_links_of_personnage(db, personnage.id)),
-    }
+    return _infos(db, [personnage])[0]
 
 def _sorted_infos(db: Session, personnages):
-    return [personnage_infos(db, personnage) for personnage in sorted(personnages, key=lambda p: p.name.lower())]
+    return _infos(db, sorted(personnages, key=lambda p: p.name.lower()))
 
-def list_personnages(db: Session):
-    return _sorted_infos(db, db.exec(select(models.Personnages)).all())
+def list_personnages(db: Session, apercu: bool = False):
+    """Tous les personnages. `apercu` : pour les listes, sans description longue et avec le début de l'histoire seulement."""
+    fiches = _sorted_infos(db, db.exec(select(models.Personnages)).all())
+    if apercu:
+        for fiche in fiches:
+            personnage = fiche["personnage"]
+            del personnage["description_longue"]
+            personnage["description"] = (personnage["description"] or "")[:APERCU_DESCRIPTION] or None
+    return fiches
 
 def personnages_of_user(db: Session, userID: int):
     return _sorted_infos(db, db.exec(select(models.Personnages).where(models.Personnages.user_id == userID)).all())

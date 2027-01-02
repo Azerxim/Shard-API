@@ -26,7 +26,7 @@ def read_frontieres(Dimension: str, db: Session = Depends(get_db)):
 
 @router.get("/id/{CartographieID}", tags=["Cartographie"])
 def read_cartographie(CartographieID: int, db: Session = Depends(get_db)):
-    cartographie = crud.get_cartographie(db=db, ID=CartographieID)
+    cartographie = crud.get_cartographie_by_id(db=db, ID=CartographieID)
     if cartographie is None:
         func = {'error': 404, 'cartographie': cartographie}
     else:
@@ -80,7 +80,7 @@ def read_dimensions(skip: int = 0, limit: int = 100, db: Session = Depends(get_d
 
 @router.get("/dimensions/id/{DimensionID}", tags=["Dimensions"])
 def read_dimension(DimensionID: int, db: Session = Depends(get_db)):
-    dimension = crud.get_dimension(db=db, ID=DimensionID)
+    dimension = crud.get_dimension_by_id(db=db, ID=DimensionID)
     if dimension is None:
         func = {'error': 404, 'dimension': dimension}
     else:
