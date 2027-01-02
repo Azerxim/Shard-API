@@ -112,7 +112,7 @@ npm run pm2:start     # ou npm run start
 ```
 
 La base `ShardDB.db` est sauvegardée automatiquement (`ShardDB.backup-<date>.db`) avant toute modification de
-structure au démarrage.
+structure au démarrage. Seules les 5 sauvegardes les plus récentes sont gardées.
 
 ## Projets liés
 

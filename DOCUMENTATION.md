@@ -163,7 +163,8 @@ méthode que la migration des commerces. Si la copie échoue (une valeur `NULL` 
 par exemple), la transaction est annulée : **la table et ses données restent intactes** et un message indique la
 correction à faire à la main.
 
-> Les sauvegardes `*.backup-*.db` ne sont pas supprimées automatiquement : les purger de temps en temps.
+> Seules les **5 sauvegardes les plus récentes** sont gardées (`SAUVEGARDES_GARDEES`) : `purger_sauvegardes()` supprime
+> les plus anciennes après chaque nouvelle copie et à chaque démarrage. Pour garder une copie plus longtemps, la renommer.
 
 ### Pages servies
 
@@ -1276,4 +1277,3 @@ Restent ouverts, sans urgence :
 - **`oauth2.client_id` / `client_secret`** ne sont pas vérifiés par `/api/users/token` (code commenté).
 - **Format des réponses inégal** : selon les routes, le statut est dans `code`, dans `error`, ou seulement dans
   l'erreur HTTP `detail` (voir [Référence des routes](#référence-des-routes)).
-- **Sauvegardes `*.backup-*.db`** jamais purgées automatiquement.

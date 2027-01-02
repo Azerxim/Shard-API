@@ -1,5 +1,6 @@
 import datetime as dt
 import os
+import re
 import shutil
 
 from sqlmodel import create_engine, Session
@@ -10,6 +11,9 @@ DATABASE_URL = f"sqlite:///{DATABASE_PATH}"
 
 # Une seule sauvegarde par démarrage, faite juste avant la première modification de colonne
 _backup_path = None
+
+# Nombre de sauvegardes automatiques gardées : les plus anciennes sont supprimées
+SAUVEGARDES_GARDEES = 5
 
 engine = create_engine(
     DATABASE_URL, echo=utils.DATABASE['debug']
@@ -405,6 +409,26 @@ def retirer_dates_reelles_rp():
 # Un tetra d'avant la frappe valait un diamant ; un diamant se frappe en 8 tetras de 8 petits tetras
 PETITS_TETRAS_PAR_ANCIEN_TETRA = 8 * 8
 
+def purger_sauvegardes():
+    """Ne garde que les SAUVEGARDES_GARDEES sauvegardes automatiques les plus récentes, d'après la date de leur nom
+    (copy2 conserve la date de la base, pas celle de la copie). Les autres fichiers ne sont jamais touchés."""
+    from topazdevsdk import colors
+
+    dossier, base = os.path.split(os.path.splitext(DATABASE_PATH)[0])
+    motif = re.compile(re.escape(base) + r"\.backup-\d{4}-\d{2}-\d{2}_\d{6}\.db")
+    try:
+        sauvegardes = sorted(f for f in os.listdir(dossier or ".") if motif.fullmatch(f))
+    except OSError as error:
+        print(f"{colors.BColors.YELLOW}  ✗ Purge des sauvegardes impossible ({error}){colors.BColors.END}")
+        return
+    for fichier in sauvegardes[:-SAUVEGARDES_GARDEES]:
+        try:
+            os.remove(os.path.join(dossier, fichier))
+            print(f"{colors.BColors.CYAN}  → Ancienne sauvegarde supprimée : {fichier}{colors.BColors.END}")
+        except OSError as error:
+            print(f"{colors.BColors.YELLOW}  ✗ Sauvegarde {fichier} non supprimée ({error}){colors.BColors.END}")
+
+
 def backup_database(reason: str):
     """Copie le fichier SQLite avant la première modification de structure du démarrage.
     Renvoie le chemin de la sauvegarde, ou None si elle n'a pas pu être faite."""
@@ -424,6 +448,7 @@ def backup_database(reason: str):
         return None
     _backup_path = target
     print(f"{colors.BColors.CYAN}  → Sauvegarde avant {reason} : {target}{colors.BColors.END}")
+    purger_sauvegardes()
     return target
 
 
@@ -591,6 +616,7 @@ def check_database_tables():
 
     if _backup_path:
         print(f"{colors.BColors.CYAN}Sauvegarde de la base avant correction : {_backup_path}{colors.BColors.END}")
+    purger_sauvegardes()
     print(f"{colors.BColors.GREEN}Vérification des tables terminée{colors.BColors.END}")
 
 
