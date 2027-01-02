@@ -8,6 +8,7 @@ guerre) ; sans « rp.debut » dans la configuration, la date réelle du jour, co
 import datetime as dt
 
 from ..core import utils
+from ..core.date_rp import DateAvantAn1, lire_date_rp
 
 JOURS_PAR_MOIS = (31, 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31)
 JOURS_PAR_AN = 365
@@ -44,14 +45,14 @@ def date_rp_du_jour(maintenant: dt.datetime | None = None) -> dt.date:
 MOIS = ("janvier", "février", "mars", "avril", "mai", "juin", "juillet", "août", "septembre", "octobre", "novembre", "décembre")
 
 
-def date_rp_texte(date: dt.date | None) -> str | None:
-    """« 21 juin de l'an 419 » (None sans date)."""
+def date_rp_texte(date: dt.date | DateAvantAn1 | None) -> str | None:
+    """« 21 juin de l'an 419 », « 12 mars de l'an -42 » (None sans date)."""
     if not date:
         return None
     return f"{date.day}{'er' if date.day == 1 else ''} {MOIS[date.month - 1]} de l'an {date.year}"
 
 
-def jour_de_l_an_rp(date: dt.date) -> int:
+def jour_de_l_an_rp(date: dt.date | DateAvantAn1) -> int:
     """Rang du jour dans l'année RP (0 à 364) ; un 29 février compte comme le 28."""
     return sum(JOURS_PAR_MOIS[:date.month - 1]) + min(date.day, JOURS_PAR_MOIS[date.month - 1]) - 1
 

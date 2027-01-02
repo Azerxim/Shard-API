@@ -2,6 +2,8 @@ from typing import Optional, List
 from pydantic import BaseModel, Field, field_validator
 import datetime
 
+from ..core.date_rp import DateRp
+
 ################# Users ########################
 
 # Utilisateur dans la base de données
@@ -83,7 +85,7 @@ class Journal(EmptyDatesAsNone):
     cover_color: str | None = "#5865F2"
     link: str | None = None
     uid: str | None = None
-    published_date: datetime.datetime | None = None
+    published_date: DateRp | None = None
     created_at: datetime.datetime | None = None
     is_public: bool | None = None
     categorie: str | None = None
@@ -107,7 +109,7 @@ class Livre(EmptyDatesAsNone):
     link: str | None = None
     # Création seulement : crée aussitôt le lien vers cette civilisation (bouton « Nouveau » de sa fiche) ; ignoré ensuite
     civilisation_id: int | None = None
-    published_date: datetime.datetime | None = None
+    published_date: DateRp | None = None
     created_at: datetime.datetime | None = None
     is_public: bool | None = None
     categorie: str | None = None
@@ -217,7 +219,7 @@ class Civilisation(EmptyDatesAsNone):
     id: int
     title: str
     description: str | None = None
-    date_founded: datetime.datetime | None = None
+    date_founded: DateRp | None = None
     gouvernement_id: int | None = None
     color: str | None = None
     icon: str | None = None
@@ -234,7 +236,7 @@ class Civilisation(EmptyDatesAsNone):
 class CivilisationCreate(EmptyDatesAsNone):
     title: str
     description: str | None = None
-    date_founded: datetime.datetime | None = None
+    date_founded: DateRp | None = None
     gouvernement_id: int | None = None
     color: str | None = None                # "" : aucune couleur (en-tête et frontières par défaut)
     icon: str | None = None
@@ -254,7 +256,7 @@ class Ville(EmptyDatesAsNone):
     description: str | None = None
     introduction: str | None = Field(default=None, max_length=INTRODUCTION_VILLE_MAX)
     population: int | None = 0
-    founded_date: datetime.datetime | None = None
+    founded_date: DateRp | None = None
 
     dimension_id: int
     x: int
@@ -271,7 +273,7 @@ class VilleCreate(EmptyDatesAsNone):
     description: str | None = None
     introduction: str | None = Field(default=None, max_length=INTRODUCTION_VILLE_MAX)
     population: int | None = 0
-    founded_date: datetime.datetime | None = None
+    founded_date: DateRp | None = None
     
     dimension_id: int
     x: int
@@ -286,7 +288,7 @@ class Quartier(EmptyDatesAsNone):
     title: str
     description: str | None = None
     population: int | None = 0
-    founded_date: datetime.datetime | None = None
+    founded_date: DateRp | None = None
 
     x: int
     z: int
@@ -301,7 +303,7 @@ class QuartierCreate(EmptyDatesAsNone):
     title: str
     description: str | None = None
     population: int | None = 0
-    founded_date: datetime.datetime | None = None
+    founded_date: DateRp | None = None
     x: int | None = None
     z: int | None = None
     is_public: bool | None = None
@@ -332,7 +334,7 @@ class CommerceCreate(BaseModel):
     # L'utilisateur connecté devient Fondateur du commerce
     title: str
     description: str | None = None
-    date_founded: datetime.date | None = None
+    date_founded: DateRp | None = None
     is_public: bool | None = None
     is_commerce_dirigeant: bool | None = True
     dirigeant_commerce_id: int | None = 0
@@ -357,7 +359,7 @@ class EmptyStringAsNone(BaseModel):
 class CommerceUpdate(EmptyStringAsNone):
     title: str | None = None
     description: str | None = None
-    date_founded: datetime.date | None = None
+    date_founded: DateRp | None = None
     is_public: bool | None = None
     is_commerce_dirigeant: bool | None = None
     dirigeant_commerce_id: int | None = None
@@ -366,7 +368,7 @@ class MagasinCreate(EmptyStringAsNone):
     commerce_id: int
     title: str
     description: str | None = None
-    founded_date: datetime.date | None = None
+    founded_date: DateRp | None = None
 
     dimension_id: int | None = None
     x: int | None = None
@@ -379,7 +381,7 @@ class MagasinCreate(EmptyStringAsNone):
 class MagasinUpdate(EmptyStringAsNone):
     title: str | None = None
     description: str | None = None
-    founded_date: datetime.date | None = None
+    founded_date: DateRp | None = None
 
     dimension_id: int | None = None
     x: int | None = None
@@ -394,7 +396,7 @@ class CommerceMagasin(EmptyDatesAsNone):
     commerce_id: int
     title: str
     description: str | None = None
-    founded_date: datetime.datetime | None = None
+    founded_date: DateRp | None = None
 
     dimension_id: int
     x: int
@@ -410,7 +412,7 @@ class CommerceMagasinCreate(EmptyDatesAsNone):
     commerce_id: int
     title: str
     description: str | None = None
-    founded_date: datetime.datetime | None = None
+    founded_date: DateRp | None = None
 
     dimension_id: int
     x: int
@@ -428,7 +430,7 @@ class Religions(EmptyDatesAsNone):
     id: int
     title: str
     description: str | None = None
-    date_founded: datetime.datetime | None = None
+    date_founded: DateRp | None = None
     color: str | None = None
     icon: str | None = None
 
@@ -438,7 +440,7 @@ class Religions(EmptyDatesAsNone):
 class ReligionCreate(EmptyDatesAsNone):
     title: str
     description: str | None = None
-    date_founded: datetime.datetime | None = None
+    date_founded: DateRp | None = None
     color: str | None = None
     icon: str | None = None
     is_public: bool | None = None
@@ -488,7 +490,7 @@ class AllianceCreate(EmptyStringAsNone):
     color: str | None = None
     icon: str | None = None
     flag_url: str | None = None
-    date_founded: datetime.date | None = None
+    date_founded: DateRp | None = None
     is_public: bool | None = True
     civilisation_id: int                    # Civilisation fondatrice, chef de file
 
@@ -499,7 +501,7 @@ class AllianceUpdate(EmptyStringAsNone):
     color: str | None = None
     icon: str | None = None
     flag_url: str | None = None
-    date_founded: datetime.date | None = None
+    date_founded: DateRp | None = None
     is_public: bool | None = None
 
 class AllianceCivilisation(BaseModel):
@@ -521,8 +523,8 @@ class PersonnageCreate(EmptyStringAsNone):
     description: str | None = None
     image_url: str | None = None
     status: str | None = "vivant"           # vivant, mort ou disparu
-    date_naissance: datetime.date | None = None
-    date_deces: datetime.date | None = None
+    date_naissance: DateRp | None = None
+    date_deces: DateRp | None = None
     civilisation_id: int | None = None
     ville_id: int | None = None
     quartier_id: int | None = None
@@ -601,7 +603,7 @@ class PersonnageLienCreate(EmptyStringAsNone):
     source_id: int                                # parent : le parent ; héritier : celui dont on hérite
     cible_id: int                                 # parent : l'enfant ; héritier : l'héritier
     rang: int | None = None
-    date_rp: datetime.date | None = None
+    date_rp: DateRp | None = None
 
 class MaisonCreate(EmptyStringAsNone):
     title: str
@@ -611,7 +613,7 @@ class MaisonCreate(EmptyStringAsNone):
     couleur: str | None = None
     icon: str | None = None
     civilisation_id: int | None = None
-    date_fondation: datetime.date | None = None
+    date_fondation: DateRp | None = None
 
 class MaisonUpdate(EmptyStringAsNone):
     title: str | None = None
@@ -621,7 +623,7 @@ class MaisonUpdate(EmptyStringAsNone):
     couleur: str | None = None
     icon: str | None = None
     civilisation_id: int | None = None
-    date_fondation: datetime.date | None = None
+    date_fondation: DateRp | None = None
 
 class MaisonMembre(EmptyStringAsNone):
     personnage_id: int
@@ -662,7 +664,7 @@ class EvenementInscription(EmptyStringAsNone):
 class ChroniqueFait(EmptyStringAsNone):
     title: str
     description: str | None = None
-    date_rp: datetime.date                        # date dans le monde : place le fait dans la frise
+    date_rp: DateRp                        # date dans le monde : place le fait dans la frise
 
 class ChroniqueCitation(EmptyStringAsNone):
     # Citer un écrit dans un fait existant (fait_id), ou en inscrire un nouveau (fait : titre, description, date RP)
@@ -744,16 +746,16 @@ class GuerreDeclaration(EmptyStringAsNone):
     description: str | None = None
     attaquant_id: int
     defenseur_id: int
-    date_declaration: datetime.date | None = None  # date RP ; vide : la date du jour dans le RP
+    date_declaration: DateRp | None = None  # date RP ; vide : la date du jour dans le RP
 
 class GuerreUpdate(EmptyStringAsNone):
     title: str | None = None
     casus_belli: str | None = None
     description: str | None = None
-    date_declaration: datetime.date | None = None  # vide : inchangée
+    date_declaration: DateRp | None = None  # vide : inchangée
 
 class GuerreValidation(EmptyStringAsNone):
-    date_debut: datetime.date | None = None
+    date_debut: DateRp | None = None
     note: str | None = None
 
 class GuerreRefus(EmptyStringAsNone):
@@ -761,7 +763,7 @@ class GuerreRefus(EmptyStringAsNone):
 
 class GuerreFin(EmptyStringAsNone):
     issue: str
-    date_fin: datetime.date | None = None
+    date_fin: DateRp | None = None
 
 class GuerreAppel(EmptyStringAsNone):
     camp: str                               # "attaquant" ou "defenseur"
@@ -776,10 +778,10 @@ class GuerreEvenementCreate(EmptyStringAsNone):
     title: str
     description: str | None = None
     camp: str | None = None                 # attaquant, defenseur, ou vide pour les deux camps
-    date_rp: datetime.date | None = None
+    date_rp: DateRp | None = None
 
 class GuerreEvenementDate(EmptyStringAsNone):
-    date_rp: datetime.date | None = None    # vide : sans date (refusé pour la déclaration, le début et la fin)
+    date_rp: DateRp | None = None    # vide : sans date (refusé pour la déclaration, le début et la fin)
 
 class GuerreTroupeLevee(EmptyStringAsNone):
     ville_id: int
@@ -1007,7 +1009,7 @@ class ScrutinCreate(EmptyStringAsNone):
     poste_id: int | None = None                   # civilisation : poste de son gouvernement ou de l'une de ses villes
     vote_debut: datetime.datetime                 # heures réelles du serveur
     vote_fin: datetime.datetime
-    date_rp: datetime.date | None = None
+    date_rp: DateRp | None = None
 
 class ScrutinUpdate(EmptyStringAsNone):
     # Seuls les champs envoyés sont modifiés (exclude_unset) ; un champ envoyé vide le remet à vide
@@ -1019,7 +1021,7 @@ class ScrutinUpdate(EmptyStringAsNone):
     poste_id: int | None = None
     vote_debut: datetime.datetime | None = None
     vote_fin: datetime.datetime | None = None
-    date_rp: datetime.date | None = None
+    date_rp: DateRp | None = None
 
 class CandidatureCreate(EmptyStringAsNone):
     personnage_id: int

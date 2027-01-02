@@ -1146,6 +1146,10 @@ Une notification lue est supprimée après 30 jours ; au-delà de 200 par joueur
   commerces), alliances conclues, début et fin des guerres validées et faits racontés de leur chronologie, et lignées
   (fondation des maisons, naissances et morts de leurs membres, mariages datés). Les modérateurs RP ajoutent des faits
   marquants (`chroniquesfaits`).
+- Dates RP : `AAAA-MM-JJ`, ou `-AAAA-MM-JJ` avant l'an 1 (« -0042-03-12 » : 12 mars de l'an -42). Il n'y a pas d'an 0.
+  Type `DateRp` des schémas et `DateRpSQL` des colonnes (`core/date_rp.py`) : en Python, les dates négatives
+  (`DateAvantAn1`) se comparent aux `datetime.date` ; en SQL, leur ordre n'est pas celui du temps (trier en Python).
+  Les fins de contrat et de cession, toujours à venir, n'en acceptent pas.
 - Seulement ce qui est public et daté dans le monde. Classées par date RP (fondation, début et fin de guerre, fait
   raconté, fait marquant), la plus récente d'abord. Sans date RP, une entrée n'y figure pas : les révélations d'actions
   secrètes, les adhésions et les événements du calendrier, datés en heure réelle seulement, n'y entrent donc pas.

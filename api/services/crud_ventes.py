@@ -2,8 +2,6 @@
 Registre des ventes d'un commerce : ce que ses dirigeants (Fondateur, Admins, et ceux de son commerce dirigeant) notent
 de leurs ventes en jeu, et le bilan par mois RP. Réservé à eux et aux administrateurs du site : ce sont leurs comptes.
 """
-import datetime as dt
-
 from fastapi import HTTPException
 from sqlmodel import Session, col, func, select
 
@@ -29,6 +27,14 @@ def _texte(valeur, nom: str, maximum: int, requis: bool = False) -> str | None:
         raise HTTPException(status_code=400, detail=f"{maximum} caractères au plus pour {nom}")
     return texte or None
 
+def _annee(an: int) -> tuple:
+    """Conditions SQL : ventes d'une année RP, négative comprise (an 0 ou hors calendrier : erreur 400)."""
+    try:
+        debut, fin = (temporalite.lire_date_rp(f"{'-' if an < 0 else ''}{abs(an):04d}-{jour}") for jour in ("01-01", "12-31"))
+    except ValueError:
+        raise HTTPException(status_code=400, detail="Année RP invalide")
+    return models.CommerceVentes.date_rp >= debut, models.CommerceVentes.date_rp <= fin
+
 def registre(db: Session, user, commerceID: int, an: int | None = None) -> dict:
     _commerce(db, user, commerceID)
     V = models.CommerceVentes
@@ -42,7 +48,7 @@ def registre(db: Session, user, commerceID: int, an: int | None = None) -> dict:
             ligne = mois.setdefault(date.month, {"mois": date.month, "label": temporalite.MOIS[date.month - 1], "ventes": 0, "total": 0})
             ligne["ventes"] += 1
             ligne["total"] += prix
-    ventes = db.exec(select(V).where(V.commerce_id == commerceID, V.date_rp >= dt.date(an, 1, 1), V.date_rp <= dt.date(an, 12, 31))
+    ventes = db.exec(select(V).where(V.commerce_id == commerceID, *_annee(an))
                      .order_by(col(V.date_rp).desc(), col(V.id).desc()).limit(VENTES_MAX)).all()
     return {
         "date_rp_du_jour": aujourdhui.isoformat(), "an": an, "ans": ans,
@@ -63,7 +69,7 @@ def noter(db: Session, user, body: dict) -> dict:
     date = temporalite.date_rp_du_jour()
     if body.get("date_rp"):
         try:
-            date = dt.date.fromisoformat(body["date_rp"])
+            date = temporalite.lire_date_rp(body["date_rp"])
         except (TypeError, ValueError):
             raise HTTPException(status_code=400, detail="Date RP invalide")
         if date > temporalite.date_rp_du_jour():
@@ -83,5 +89,5 @@ def supprimer(db: Session, user, ID: int) -> dict:
     db.delete(vente)
     db.commit()
     reste = db.exec(select(func.count()).select_from(models.CommerceVentes).where(
-        models.CommerceVentes.commerce_id == commerceID, models.CommerceVentes.date_rp >= dt.date(an, 1, 1), models.CommerceVentes.date_rp <= dt.date(an, 12, 31))).one()
+        models.CommerceVentes.commerce_id == commerceID, *_annee(an))).one()
     return registre(db, user, commerceID, an if reste else None)

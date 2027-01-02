@@ -1,6 +1,8 @@
 import datetime as dt
 from sqlmodel import SQLModel, Field, Relationship
 
+from ..core.date_rp import DateAvantAn1, DateRpSQL
+
 ################# Users ########################
 
 class Users(SQLModel, table=True):
@@ -64,7 +66,7 @@ class Journaux(SQLModel, table=True):
     link: str | None = Field(default=None)
     uid: str | None = Field(default=None)
 
-    published_date: dt.date | None = Field(default=None)
+    published_date: dt.date | DateAvantAn1 | None = Field(default=None, sa_type=DateRpSQL)
     created_at: dt.datetime = Field(default_factory=dt.datetime.now)
 
     is_public: bool | None = Field(default=None)
@@ -96,7 +98,7 @@ class Livres(SQLModel, table=True):
     # reprise par database.migrate_livres_civilisation_to_liens)
 
     # Date RP de parution : dans l'avenir, le livre n'est lisible que de ceux qui le gèrent (services/acces_ecrits.py)
-    published_date: dt.date | None = Field(default=None)
+    published_date: dt.date | DateAvantAn1 | None = Field(default=None, sa_type=DateRpSQL)
     created_at: dt.datetime = Field(default_factory=dt.datetime.now)
 
     is_public: bool | None = Field(default=None)
@@ -214,7 +216,7 @@ class Civilisations(SQLModel, table=True):
     description: str | None = Field(default=None)
     # Description longue en Markdown, affichée sous la carte de la fiche (services/crud_descriptions.py)
     description_longue: str | None = Field(default=None)
-    date_founded: dt.date | None = Field(default=None)
+    date_founded: dt.date | DateAvantAn1 | None = Field(default=None, sa_type=DateRpSQL)
     gouvernement_id: int | None = Field(default=None, foreign_key="gouvernements.id")
     # Couleur de la civilisation : en-tête de sa fiche, et couleur par défaut de ses frontières sur la carte
     # (marqueurs, villes, quartiers sans couleur propre) ; icône FontAwesome de son blason ("fa-solid fa-chess-rook")
@@ -244,7 +246,7 @@ class Villes(SQLModel, table=True):
     introduction: str | None = Field(default=None)
 
     population: int | None = Field(default=None)
-    founded_date: dt.date | None = Field(default=None)
+    founded_date: dt.date | DateAvantAn1 | None = Field(default=None, sa_type=DateRpSQL)
     
     dimension_id: int | None = Field(default=None, foreign_key="dimensions.id")
     x: int | None = Field(default=None)
@@ -264,7 +266,7 @@ class Quartiers(SQLModel, table=True):
     description: str | None = Field(default=None)
 
     population: int | None = Field(default=None)
-    founded_date: dt.date | None = Field(default=None)
+    founded_date: dt.date | DateAvantAn1 | None = Field(default=None, sa_type=DateRpSQL)
 
     x: int | None = Field(default=None)
     z: int | None = Field(default=None)
@@ -284,7 +286,7 @@ class Commerces(SQLModel, table=True):
     description: str | None = Field(default=None)
     # Description longue en Markdown, affichée sous la carte de la fiche (services/crud_descriptions.py)
     description_longue: str | None = Field(default=None)
-    date_founded: dt.date | None = Field(default=None)
+    date_founded: dt.date | DateAvantAn1 | None = Field(default=None, sa_type=DateRpSQL)
 
     is_public: bool | None = Field(default=None)
     created_at: dt.datetime | None = Field(default=None)
@@ -307,7 +309,7 @@ class CommerceMagasins(SQLModel, table=True):
     title: str
     description: str | None = Field(default=None)
 
-    founded_date: dt.date | None = Field(default=None)
+    founded_date: dt.date | DateAvantAn1 | None = Field(default=None, sa_type=DateRpSQL)
 
     dimension_id: int | None = Field(default=None, foreign_key="dimensions.id")
     x: int | None = Field(default=None)
@@ -341,7 +343,7 @@ class Religions(SQLModel, table=True):
     description: str | None = Field(default=None)
     # Description longue en Markdown, affichée sous la carte de la fiche (services/crud_descriptions.py)
     description_longue: str | None = Field(default=None)
-    date_founded: dt.date | None = Field(default=None)
+    date_founded: dt.date | DateAvantAn1 | None = Field(default=None, sa_type=DateRpSQL)
     color: str | None = Field(default=None)
     icon: str | None = Field(default=None)
 
@@ -379,7 +381,7 @@ class Alliances(SQLModel, table=True):
     color: str | None = Field(default=None)
     icon: str | None = Field(default=None)
     flag_url: str | None = Field(default=None)
-    date_founded: dt.date | None = Field(default=None)
+    date_founded: dt.date | DateAvantAn1 | None = Field(default=None, sa_type=DateRpSQL)
     is_public: bool | None = Field(default=True)
     created_at: dt.datetime | None = Field(default=None)
 
@@ -413,9 +415,9 @@ class Guerres(SQLModel, table=True):
     status: str = Field(default="en_attente")  # en_attente, en_cours, terminee, refusee
     issue: str | None = Field(default=None)
     moderation_note: str | None = Field(default=None)
-    date_debut: dt.date | None = Field(default=None)  # Dates RP
-    date_fin: dt.date | None = Field(default=None)
-    date_declaration: dt.date | None = Field(default=None)  # Date RP de la déclaration (declared_at : instant réel)
+    date_debut: dt.date | DateAvantAn1 | None = Field(default=None, sa_type=DateRpSQL)  # Dates RP
+    date_fin: dt.date | DateAvantAn1 | None = Field(default=None, sa_type=DateRpSQL)
+    date_declaration: dt.date | DateAvantAn1 | None = Field(default=None, sa_type=DateRpSQL)  # Date RP de la déclaration (declared_at : instant réel)
     declared_by: int | None = Field(default=None, foreign_key="users.id")
     declared_at: dt.datetime = Field(default_factory=dt.datetime.now)
     moderator_id: int | None = Field(default=None, foreign_key="users.id")
@@ -444,7 +446,7 @@ class GuerreEvenements(SQLModel, table=True):
     title: str
     description: str | None = Field(default=None)
     camp: str | None = Field(default=None)  # attaquant, defenseur, ou aucun (les deux camps)
-    date_rp: dt.date | None = Field(default=None)
+    date_rp: dt.date | DateAvantAn1 | None = Field(default=None, sa_type=DateRpSQL)
     is_auto: bool | None = Field(default=False)
     created_by: int | None = Field(default=None, foreign_key="users.id")
     created_at: dt.datetime = Field(default_factory=dt.datetime.now)
@@ -576,8 +578,8 @@ class Personnages(SQLModel, table=True):
     skin_url: str | None = Field(default=None)
     skin_fichier: str | None = Field(default=None)   # skin envoyé (PNG 64 × 64 ou 64 × 32, ./uploads/personnages)
     minecraft_uuid: str | None = Field(default=None)
-    date_naissance: dt.date | None = Field(default=None)  # Dates RP
-    date_deces: dt.date | None = Field(default=None)
+    date_naissance: dt.date | DateAvantAn1 | None = Field(default=None, sa_type=DateRpSQL)  # Dates RP
+    date_deces: dt.date | DateAvantAn1 | None = Field(default=None, sa_type=DateRpSQL)
     # Résidence : civilisation, puis ville et quartier de cette civilisation
     civilisation_id: int | None = Field(default=None, foreign_key="civilisations.id")
     ville_id: int | None = Field(default=None, foreign_key="villes.id")
@@ -601,7 +603,7 @@ class Maisons(SQLModel, table=True):
     civilisation_id: int | None = Field(default=None, foreign_key="civilisations.id")
     # Personnage à la tête de la maison (pas de clé étrangère : personnages.maison_id référence déjà cette table)
     chef_id: int | None = Field(default=None)
-    date_fondation: dt.date | None = Field(default=None)  # date RP
+    date_fondation: dt.date | DateAvantAn1 | None = Field(default=None, sa_type=DateRpSQL)  # date RP
     created_by: int | None = Field(default=None, foreign_key="users.id")
     created_at: dt.datetime = Field(default_factory=dt.datetime.now)
 
@@ -613,7 +615,7 @@ class PersonnageLiens(SQLModel, table=True):
     source_id: int = Field(foreign_key="personnages.id", index=True)
     cible_id: int = Field(foreign_key="personnages.id", index=True)
     rang: int | None = Field(default=None)      # héritier : 1 = premier dans l'ordre de succession
-    date_rp: dt.date | None = Field(default=None)  # mariage, désignation… (la naissance est celle de l'enfant)
+    date_rp: dt.date | DateAvantAn1 | None = Field(default=None, sa_type=DateRpSQL)  # mariage, désignation… (la naissance est celle de l'enfant)
     status: str = Field(default="accepte")      # en_attente ou accepte
     en_attente_de: int | None = Field(default=None, foreign_key="personnages.id")  # personnage dont le joueur doit accepter
     demande_par: int | None = Field(default=None, foreign_key="users.id")
@@ -672,8 +674,8 @@ class TracesPeriodes(SQLModel, table=True):
     cartographie_id: int = Field(index=True)
     type: str
     type_id: int = Field(index=True)
-    debut: dt.date | None = Field(default=None)        # date RP ; vide : depuis la fondation
-    fin: dt.date | None = Field(default=None)          # date RP ; vide : tracé en cours, sa forme est dans cartographie
+    debut: dt.date | DateAvantAn1 | None = Field(default=None, sa_type=DateRpSQL)  # date RP ; vide : depuis la fondation
+    fin: dt.date | DateAvantAn1 | None = Field(default=None, sa_type=DateRpSQL)  # date RP ; vide : tracé en cours, sa forme est dans cartographie
     dimension_id: int | None = Field(default=None)     # la suite n'est remplie que pour un état passé
     shape_type: str | None = Field(default=None)
     coordinates: str | None = Field(default=None)
@@ -688,7 +690,7 @@ class VillesRattachements(SQLModel, table=True):
     civilisation_id: int
     civilisation_title: str | None = Field(default=None)
     civilisation_color: str | None = Field(default=None)
-    fin: dt.date                                       # date RP du départ
+    fin: dt.date | DateAvantAn1 = Field(sa_type=DateRpSQL)  # date RP du départ
     created_at: dt.datetime = Field(default_factory=dt.datetime.now)
 
 
@@ -755,7 +757,7 @@ class ChroniquesFaits(SQLModel, table=True):
     title: str
     description: str | None = Field(default=None)
     date: dt.date                                  # jour réel de l'inscription (départage deux faits de même date RP)
-    date_rp: dt.date | None = Field(default=None)  # date dans le monde, qui place le fait dans la frise
+    date_rp: dt.date | DateAvantAn1 | None = Field(default=None, sa_type=DateRpSQL)  # date dans le monde, qui place le fait dans la frise
     created_by: int | None = Field(default=None, foreign_key="users.id")
     created_at: dt.datetime = Field(default_factory=dt.datetime.now)
 
@@ -980,7 +982,7 @@ class Scrutins(SQLModel, table=True):
     # Votes blancs : comptés dans la participation, pas dans les suffrages exprimés ; montrés au dépouillement
     blancs: int = Field(default=0)
     blancs_second_tour: int = Field(default=0)
-    date_rp: dt.date | None = Field(default=None)      # date du scrutin dans le monde : le résultat entre dans les chroniques
+    date_rp: dt.date | DateAvantAn1 | None = Field(default=None, sa_type=DateRpSQL)  # date du scrutin dans le monde : le résultat entre dans les chroniques
     created_by: int | None = Field(default=None, foreign_key="users.id")
     created_at: dt.datetime = Field(default_factory=dt.datetime.now)
     closed_at: dt.datetime | None = Field(default=None)
@@ -1160,7 +1162,7 @@ class ScoreCessions(SQLModel, table=True):
     acheteur_ville_id: int | None = Field(default=None, foreign_key="villes.id")  # réseau où ils arrivent
     nombre: int = Field(default=1)                      # items cédés
     prix_petits: int | None = Field(default=None)       # prix du tout en petits tetras, facultatif, payé en jeu
-    fin_rp: dt.date | None = Field(default=None)        # date RP de fin, fixée par le cédant
+    fin_rp: dt.date | DateAvantAn1 | None = Field(default=None, sa_type=DateRpSQL)  # date RP de fin, fixée par le cédant
     fin_at: dt.datetime | None = Field(default=None)    # même échéance en temps réel (services/temporalite.py)
     status: str = Field(default="active")               # active, terminee, annulee (révoquée avant son terme)
     revoque_par: str | None = Field(default=None)       # révoquée : côté qui l'a fait (cedant, acheteur, moderation)
@@ -1185,7 +1187,7 @@ class ScoreOccupations(SQLModel, table=True):
     connexion_id: int | None = Field(default=None, foreign_key="scoreconnexions.id", index=True)
     cible_titre: str | None = Field(default=None)           # nom gardé pour la chronologie si la cible disparaît
     status: str = Field(default="active")                   # active, reprise, contestee, levee
-    date_rp: dt.date | None = Field(default=None)           # date RP de la déclaration
+    date_rp: dt.date | DateAvantAn1 | None = Field(default=None, sa_type=DateRpSQL)  # date RP de la déclaration
     declared_by: int | None = Field(default=None, foreign_key="users.id")
     declared_at: dt.datetime = Field(default_factory=dt.datetime.now)
     reprise_by: int | None = Field(default=None, foreign_key="users.id")
@@ -1211,7 +1213,7 @@ class CivilisationReleves(SQLModel, table=True):
     id: int | None = Field(default=None, primary_key=True)
     civilisation_id: int = Field(foreign_key="civilisations.id", index=True)
     jour: dt.date = Field(index=True)
-    date_rp: dt.date
+    date_rp: dt.date | DateAvantAn1 = Field(sa_type=DateRpSQL)
     habitants: int = Field(default=0)
     soldats: int = Field(default=0)
     batiments: int = Field(default=0)
@@ -1251,7 +1253,7 @@ class CommerceVentes(SQLModel, table=True):
     prix_petits: int                                    # prix total en petits tetras
     acheteur: str | None = Field(default=None)
     note: str | None = Field(default=None)
-    date_rp: dt.date = Field(index=True)
+    date_rp: dt.date | DateAvantAn1 = Field(index=True, sa_type=DateRpSQL)
     created_by: int | None = Field(default=None, foreign_key="users.id")
     created_at: dt.datetime = Field(default_factory=dt.datetime.now)
 
@@ -1264,7 +1266,7 @@ class Contrats(SQLModel, table=True):
     type: str = Field(default="autre")                  # clé de crud_contrats.TYPES
     recompense_petits: int                              # en petits tetras
     ville_id: int | None = Field(default=None, foreign_key="villes.id")
-    fin_rp: dt.date | None = Field(default=None)        # date RP limite, facultative
+    fin_rp: dt.date | DateAvantAn1 | None = Field(default=None, sa_type=DateRpSQL)  # date RP limite, facultative
     status: str = Field(default="ouvert", index=True)   # ouvert, en_cours, a_confirmer, rempli ou annule
     note: str | None = Field(default=None)              # dernier motif : renvoi, abandon ou annulation
     annonce_id: int | None = Field(default=None, foreign_key="annoncescommerce.id", index=True)  # réponse à une petite annonce
